@@ -57,6 +57,7 @@ import 'background_gps_service.dart';
 import 'drive_wake.dart';
 import 'tracking_controller.dart';
 import '../logic/app_state.dart';
+import '../logic/plan_grace.dart';
 import '../services/gig_app_detection_service.dart';
 import '../services/diag_log.dart';
 import '../services/notification_service.dart';
@@ -589,31 +590,73 @@ class AutoTripDetectionService {
     }
   }
 
+  /// When the server first said "not Premium" (ms since epoch); cleared once it says yes.
+  static const String _lapseSincePrefKey = 'controlmiles_premium_lapse_since';
+
   /// Automatic trips are Premium, and the database decides that, not the phone's saved
-  /// copy: a plan can lapse with the app closed for days. When it did, detection turns
-  /// itself off. With no signal the answer is yes, so a real drive is not lost.
+  /// copy: a plan can lapse with the app closed for days. Detection only turns itself
+  /// off when the server clearly says "not Premium" AND [PlanGrace.grace] has passed
+  /// since it first said so; the driver gets a notice then. Any doubt (no signal, no
+  /// profile row, an empty field) never turns anything off nor erases what the phone
+  /// knows (2026-11-25: before, one odd answer silently switched detection off for good).
   Future<bool> _serverPlanAllowsAutomaticTrips() async {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return false;
+    final prefs = await SharedPreferences.getInstance();
+
+    var answered = false;
+    bool? entitled;
     try {
       final row = await Supabase.instance.client
           .from('profiles')
           .select('premium_entitled')
           .eq('id', user.id)
           .maybeSingle();
-      if (row?['premium_entitled'] == true) return true;
+      if (row != null) {
+        answered = true;
+        final v = row['premium_entitled'];
+        entitled = v is bool ? v : null;
+      }
     } catch (_) {
-      // No signal: the plan the phone last saw decides (Basic never gets automatic trips).
-      final prefs = await SharedPreferences.getInstance();
-      if (prefs.getBool('controlmiles_premium_entitled') ?? false) return true;
+      // No signal: the phone's copy decides.
     }
-    DiagLog.add('automatic detection off: the account is not Premium');
-    _armed = false;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_enabledPrefKey, false);
-    await prefs.setBool('controlmiles_premium_entitled', false);
-    await DriveWake.unregister();
-    return false;
+
+    final lapseMs = prefs.getInt(_lapseSincePrefKey);
+    final now = DateTime.now();
+    final verdict = PlanGrace.decide(
+      answered: answered,
+      entitled: entitled,
+      cachedEntitled: prefs.getBool('controlmiles_premium_entitled') ?? false,
+      lapseSince: lapseMs == null ? null : DateTime.fromMillisecondsSinceEpoch(lapseMs),
+      now: now,
+    );
+
+    switch (verdict) {
+      case PlanVerdict.allowed:
+        if (entitled == true) {
+          await prefs.setBool('controlmiles_premium_entitled', true);
+          await prefs.remove(_lapseSincePrefKey);
+        }
+        return true;
+      case PlanVerdict.grace:
+        if (lapseMs == null) {
+          await prefs.setInt(_lapseSincePrefKey, now.millisecondsSinceEpoch);
+          DiagLog.add('plan lapsed: automatic trips stay on for ${PlanGrace.grace.inDays} days');
+        }
+        return true;
+      case PlanVerdict.skipOnce:
+        DiagLog.add('plan answer unclear: skipped this wake-up, detection left on');
+        return false;
+      case PlanVerdict.off:
+        DiagLog.add('automatic detection off: the plan lapsed over ${PlanGrace.grace.inDays} days ago');
+        _armed = false;
+        await prefs.setBool(_enabledPrefKey, false);
+        await prefs.setBool('controlmiles_premium_entitled', false);
+        await prefs.remove(_lapseSincePrefKey);
+        await DriveWake.unregister();
+        await NotificationService.instance.showAutoTrackingOff();
+        return false;
+    }
   }
 
   /// A trip is already recording (this isolate does not know about the one the open

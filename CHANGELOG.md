@@ -11,6 +11,17 @@ Fleet; Fleet is now its own project (`../controlmiles-fleet`) with its own
 changelog. Fleet management and billing live on the web (controlmiles.com).
 The shared Supabase backend stays here (`supabase/`).
 
+## Unreleased (for the next build, not versioned yet) - 2026-11-25
+
+- Automatic detection no longer switches itself off for a doubtful plan answer.
+  Before, a missing profile row, an empty `premium_entitled` or a plan that lapsed
+  a moment ago turned detection off, erased the saved "Premium" and left it off
+  silently (seen in a tester's diagnostic on 2026-11-19, "the account is not
+  Premium"). Now only a clear "not Premium" from the server counts, detection keeps
+  working for 3 days after it (grace period), nothing is erased on a doubt, and
+  when it finally turns off the driver gets a notice (en + es).
+  `lib/logic/plan_grace.dart`, `test/plan_grace_test.dart`.
+
 ## 1.3.39+79 - 2026-11-24
 
 - **A new version is a required update.** When a newer build exists the app

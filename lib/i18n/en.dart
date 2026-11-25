@@ -687,6 +687,8 @@ const Map<String, String> enTexts = {
   'auto_detect_status_found_label': 'Detected:',
   'auto_detect_status_found_subtitle': 'Starting your trip automatically...',
   'trip_autoclosed_title': 'Trip ended',
+  'auto_off_title': 'Automatic tracking is off',
+  'auto_off_body': 'Your plan is no longer active, so trips will not be recorded automatically. Renew it, or record trips by hand in Tracking.',
   'purpose_prompt_title': 'What was this trip for?',
   'purpose_prompt_later': 'Categorize later',
   'ready_to_track_auto': "You don't need to do anything. ControlMiles tracks automatically.",

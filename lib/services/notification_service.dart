@@ -160,6 +160,29 @@ class NotificationService {
   // A TRIP THAT STOPPED MOVING (see TripInactivity): a plain notice of what
   // the app just did.
   // ============================================================
+  /// Automatic detection switched itself off because the plan lapsed (see PlanGrace).
+  Future<void> showAutoTrackingOff() async {
+    if (!await _lightInit()) return;
+    final title = await _tr('auto_off_title');
+    final body = await _tr('auto_off_body');
+    await _plugin.show(
+      _tripInfoId,
+      title,
+      body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channelId,
+          _channelName,
+          channelDescription: _channelDescription,
+          importance: Importance.high,
+          priority: Priority.high,
+          color: kBrandSeed,
+        ),
+      ),
+      payload: 'trip_info',
+    );
+  }
+
   /// The app closed a trip that sat still for too long.
   Future<void> showTripAutoClosed() async {
     if (!await _lightInit()) return;

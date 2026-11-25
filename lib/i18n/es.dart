@@ -671,6 +671,8 @@ const Map<String, String> esTexts = {
   'auto_detect_status_found_label': 'Detectado:',
   'auto_detect_status_found_subtitle': 'Iniciando tu viaje automáticamente...',
   'trip_autoclosed_title': 'Viaje terminado',
+  'auto_off_title': 'El rastreo automático está apagado',
+  'auto_off_body': 'Tu plan ya no está activo, así que los viajes no se registrarán solos. Renuévalo o registra los viajes a mano en Tracking.',
   'purpose_prompt_title': '¿Para qué fue este viaje?',
   'purpose_prompt_later': 'Categorizar más tarde',
   'ready_to_track_auto': 'No necesitas hacer nada. ControlMiles registra automáticamente.',
