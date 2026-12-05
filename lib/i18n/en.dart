@@ -574,7 +574,6 @@ const Map<String, String> enTexts = {
   // ============================================================
   'subscription': 'Subscription',
   'plan': 'Plan',
-  'basic_plan': 'Basic plan',
   'premium_plan': 'Premium plan',
   'pro_plan': 'Pro plan',
   'upgrade_plan': 'Upgrade plan',
@@ -735,7 +734,8 @@ const Map<String, String> enTexts = {
   'account_vehicles': "Vehicles",
   'account_help': "Help and legal",
   'account_plan_premium': "Premium",
-  'account_plan_basic': "Basic",
+  'account_plan_none': "No plan",
+  'account_plan_trial': "Premium (free trial)",
   'my_work_title': "My work",
   'regular_trips_title': "Regular Trips",
   'regular_trips_row_hint': "Classify routes you repeat",
@@ -1255,11 +1255,11 @@ const Map<String, String> enTexts = {
   // SUBSCRIPTION-TIER ENFORCEMENT (2026-09-04)
   // ============================================================
   'free_trial_expired_title': 'Your free trial has ended',
-  'free_trial_expired_body': 'Your 15-day free trial is over. Subscribe to Basic or Premium to keep tracking trips.',
+  'free_trial_expired_body': "Your 15-day free trial is over. Subscribe to Premium (monthly or yearly) to keep tracking trips.",
   'vehicle_limit_reached_title': 'Vehicle limit reached',
   'vehicle_limit_reached_body': 'Your plan allows up to {max} vehicle(s). Upgrade to add more.',
   'export_limit_reached_title': 'Export limit reached',
-  'export_limit_reached_body': 'Basic plans include 2 report exports (PDF or CSV) per month. Upgrade to Premium for unlimited exports.',
+  'export_limit_reached_body': "Without a subscription you can export 2 reports (PDF or CSV) per month. Subscribe to Premium for unlimited exports.",
 
   // Fleet driver invite link (Sprint 1 close, 2026-09-09)
   'invite_landing_title': '{org} invited you to join',

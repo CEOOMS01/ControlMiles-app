@@ -319,7 +319,6 @@ const Map<String, String> hiTexts = {
   // ============================================================
   'subscription': 'सब्सक्रिप्शन',
   'plan': 'प्लान',
-  'basic_plan': 'बेसिक प्लान',
   'premium_plan': 'प्रीमियम प्लान',
   'pro_plan': 'प्रो प्लान',
   'upgrade_plan': 'प्लान अपग्रेड करें',
@@ -518,11 +517,11 @@ const Map<String, String> hiTexts = {
   'email_not_linked_to_controlmiles': 'यह ईमेल किसी ControlMiles खाते से जुड़ा नहीं है।',
 
   'free_trial_expired_title': 'आपका फ्री ट्रायल समाप्त हो गया है',
-  'free_trial_expired_body': 'आपका 15-दिन का फ्री ट्रायल समाप्त हो गया है। ट्रिप ट्रैक करना जारी रखने के लिए Basic या Premium सब्सक्राइब करें।',
+  'free_trial_expired_body': "आपका 15-दिन का फ्री ट्रायल समाप्त हो गया है। ट्रिप ट्रैक करना जारी रखने के लिए Premium (मासिक या वार्षिक) सब्सक्राइब करें।",
   'vehicle_limit_reached_title': 'वाहन सीमा पूरी हो गई',
   'vehicle_limit_reached_body': 'आपकी योजना में अधिकतम {max} वाहन(वाहन) की अनुमति है। और जोड़ने के लिए अपग्रेड करें।',
   'export_limit_reached_title': 'एक्सपोर्ट सीमा पूरी हो गई',
-  'export_limit_reached_body': 'Basic योजना में हर महीने 2 रिपोर्ट एक्सपोर्ट (PDF या CSV) शामिल हैं। असीमित एक्सपोर्ट के लिए Premium में अपग्रेड करें।',
+  'export_limit_reached_body': "बिना सब्सक्रिप्शन के आप हर महीने 2 रिपोर्ट (PDF या CSV) एक्सपोर्ट कर सकते हैं। असीमित एक्सपोर्ट के लिए Premium सब्सक्राइब करें।",
 
   // Weekly odometer checkpoint (2026-09-03), added 2026-09-08 -- was
   // missing entirely for this language (dialog fell back to raw keys).
@@ -1153,7 +1152,8 @@ const Map<String, String> hiTexts = {
   'account_vehicles': "वाहन",
   'account_help': "सहायता और कानूनी",
   'account_plan_premium': "Premium",
-  'account_plan_basic': "Basic",
+  'account_plan_none': "कोई प्लान नहीं",
+  'account_plan_trial': "Premium (फ्री ट्रायल)",
   'my_work_title': "मेरा काम",
   'regular_trips_title': "नियमित यात्राएं",
   'regular_trips_row_hint': "आपके दोहराए जाने वाले मार्गों को वर्गीकृत करें",

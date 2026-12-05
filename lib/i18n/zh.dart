@@ -347,7 +347,6 @@ const Map<String, String> zhTexts = {
   // ============================================================
   'subscription': '订阅',
   'plan': '套餐',
-  'basic_plan': '基础套餐',
   'premium_plan': '高级套餐',
   'pro_plan': '专业套餐',
   'upgrade_plan': '升级套餐',
@@ -968,11 +967,11 @@ const Map<String, String> zhTexts = {
   'email_not_linked_to_controlmiles': '该邮箱未关联任何 ControlMiles 账户。',
 
   'free_trial_expired_title': '免费试用已结束',
-  'free_trial_expired_body': '您的 15 天免费试用已结束。订阅 Basic 或 Premium 以继续记录行程。',
+  'free_trial_expired_body': "您的 15 天免费试用已结束。订阅 Premium（按月或按年）以继续记录行程。",
   'vehicle_limit_reached_title': '已达车辆数量上限',
   'vehicle_limit_reached_body': '您的套餐最多支持 {max} 辆车。升级套餐以添加更多车辆。',
   'export_limit_reached_title': '已达导出次数上限',
-  'export_limit_reached_body': 'Basic 套餐每月可导出 2 次报告（PDF 或 CSV）。升级到 Premium 可无限导出。',
+  'export_limit_reached_body': "未订阅时每月可导出 2 次报告（PDF 或 CSV）。订阅 Premium 可无限导出。",
 
   // 车队邀请链接（Sprint 1 收尾，2026-09-09）
   'invite_landing_title': '{org} 邀请你加入',
@@ -1172,7 +1171,8 @@ const Map<String, String> zhTexts = {
   'account_vehicles': "车辆",
   'account_help': "帮助和法律信息",
   'account_plan_premium': "Premium",
-  'account_plan_basic': "Basic",
+  'account_plan_none': "无套餐",
+  'account_plan_trial': "Premium（免费试用）",
   'my_work_title': "我的工作",
   'regular_trips_title': "常用行程",
   'regular_trips_row_hint': "自动分类您常走的路线",

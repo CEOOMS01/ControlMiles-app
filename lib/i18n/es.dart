@@ -564,7 +564,6 @@ const Map<String, String> esTexts = {
   // ============================================================
   'subscription': 'Suscripción',
   'plan': 'Plan',
-  'basic_plan': 'Plan básico',
   'premium_plan': 'Plan premium',
   'pro_plan': 'Plan pro',
   'upgrade_plan': 'Mejorar plan',
@@ -719,7 +718,8 @@ const Map<String, String> esTexts = {
   'account_vehicles': "Vehículos",
   'account_help': "Ayuda y legal",
   'account_plan_premium': "Premium",
-  'account_plan_basic': "Basic",
+  'account_plan_none': "Sin plan",
+  'account_plan_trial': "Premium (prueba gratis)",
   'my_work_title': "Mi trabajo",
   'regular_trips_title': "Viajes habituales",
   'regular_trips_row_hint': "Clasifica las rutas que repites",
@@ -1217,11 +1217,11 @@ const Map<String, String> esTexts = {
   'email_not_linked_to_controlmiles': 'Ese correo no está vinculado a ninguna cuenta de ControlMiles.',
 
   'free_trial_expired_title': 'Tu prueba gratis terminó',
-  'free_trial_expired_body': 'Tus 15 días de prueba gratis se acabaron. Suscribite a Basic o Premium para seguir registrando viajes.',
+  'free_trial_expired_body': "Tus 15 días de prueba gratis se acabaron. Suscríbete a Premium (mensual o anual) para seguir registrando viajes.",
   'vehicle_limit_reached_title': 'Límite de vehículos alcanzado',
   'vehicle_limit_reached_body': 'Tu plan permite hasta {max} vehículo(s). Mejorá tu plan para agregar más.',
   'export_limit_reached_title': 'Límite de exportación alcanzado',
-  'export_limit_reached_body': 'El plan Basic incluye 2 exportaciones de reportes (PDF o CSV) por mes. Mejorá a Premium para exportar sin límite.',
+  'export_limit_reached_body': "Sin suscripción puedes exportar 2 reportes (PDF o CSV) por mes. Suscríbete a Premium para exportar sin límite.",
 
   // Enlace de invitación de flota (cierre Sprint 1, 2026-09-09)
   'invite_landing_title': '{org} te invitó a unirte',

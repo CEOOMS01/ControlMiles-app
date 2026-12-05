@@ -355,7 +355,6 @@ const Map<String, String> frTexts = {
   // ============================================================
   'subscription': 'Abonnement',
   'plan': 'Plan',
-  'basic_plan': 'Plan basique',
   'premium_plan': 'Plan premium',
   'pro_plan': 'Plan pro',
   'upgrade_plan': 'Passer à un plan supérieur',
@@ -979,11 +978,11 @@ const Map<String, String> frTexts = {
   'email_not_linked_to_controlmiles': "Cet e-mail n'est lié à aucun compte ControlMiles.",
 
   'free_trial_expired_title': 'Votre essai gratuit est terminé',
-  'free_trial_expired_body': "Votre essai gratuit de 15 jours est terminé. Abonnez-vous à Basic ou Premium pour continuer à suivre vos trajets.",
+  'free_trial_expired_body': "Votre essai gratuit de 15 jours est terminé. Abonnez-vous à Premium (mensuel ou annuel) pour continuer à suivre vos trajets.",
   'vehicle_limit_reached_title': 'Limite de véhicules atteinte',
   'vehicle_limit_reached_body': 'Votre forfait autorise jusqu\'à {max} véhicule(s). Passez à un forfait supérieur pour en ajouter.',
   'export_limit_reached_title': "Limite d'export atteinte",
-  'export_limit_reached_body': "Le forfait Basic inclut 2 exports de rapports (PDF ou CSV) par mois. Passez à Premium pour des exports illimités.",
+  'export_limit_reached_body': "Sans abonnement, vous pouvez exporter 2 rapports (PDF ou CSV) par mois. Abonnez-vous à Premium pour des exports illimités.",
 
   // Lien d'invitation de flotte (clôture Sprint 1, 2026-09-09)
   'invite_landing_title': '{org} vous a invité à rejoindre',
@@ -1171,7 +1170,8 @@ const Map<String, String> frTexts = {
   'account_vehicles': "Véhicules",
   'account_help': "Aide et mentions légales",
   'account_plan_premium': "Premium",
-  'account_plan_basic': "Basic",
+  'account_plan_none': "Aucun forfait",
+  'account_plan_trial': "Premium (essai gratuit)",
   'my_work_title': "Mon travail",
   'regular_trips_title': "Trajets habituels",
   'regular_trips_row_hint': "Classez les trajets que vous répétez",

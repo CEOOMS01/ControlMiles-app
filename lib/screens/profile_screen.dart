@@ -218,7 +218,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 16),
             _navRow(
               label: appState.tr('subscription'),
-              subtitle: appState.tr(appState.premiumEntitled ? 'account_plan_premium' : 'account_plan_basic'),
+              subtitle: appState.tr(appState.isPremiumTrial
+                  ? 'account_plan_trial'
+                  : appState.premiumEntitled
+                      ? 'account_plan_premium'
+                      : 'account_plan_none'),
               isDark: isDark,
               onTap: () => Navigator.pushNamed(context, AppRoutes.subscription),
             ),

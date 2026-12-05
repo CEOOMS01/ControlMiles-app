@@ -11,8 +11,19 @@ Fleet; Fleet is now its own project (`../controlmiles-fleet`) with its own
 changelog. Fleet management and billing live on the web (controlmiles.com).
 The shared Supabase backend stays here (`supabase/`).
 
-## Unreleased (for the next build, not versioned yet) - 2026-11-25
+## 1.3.40+80 - 2026-12-05
 
+- **Only Premium is sold; the 15-day free trial is full Premium** (owner's decision,
+  2026-12-05). Basic was deactivated in Play Console; manual Start/Stop stays part of
+  Premium when the driver turns automatic detection off in Settings. A new account gets
+  Premium for its first 15 days, so automatic detection is on by default from the first
+  day; after the trial it needs Premium (monthly or yearly) to start trips. The server
+  says where Premium comes from (`profiles.premium_source`: override, play, stripe,
+  trial; migration `20261205150000_gig_trial_is_premium` in controlmiles-backend); the
+  app reads it to show "Free trial: N days left", to offer the subscription (not a
+  change of billing period) during the trial, and to show the plan in Profile
+  ("Premium (free trial)", "Premium" or "No plan"). Texts that named Basic were
+  rewritten in the five languages; the unused `basic_plan` text was removed.
 - Automatic detection no longer switches itself off for a doubtful plan answer.
   Before, a missing profile row, an empty `premium_entitled` or a plan that lapsed
   a moment ago turned detection off, erased the saved "Premium" and left it off

@@ -18,6 +18,9 @@ class ProfileSnapshot {
   final DateTime? accountCreatedAt;
   final bool tierEnforcementExempt;
 
+  /// Where Premium comes from (2026-12-05): override | play | stripe | trial, null = none.
+  final String? premiumSource;
+
   const ProfileSnapshot({
     required this.displayId,
     required this.firstName,
@@ -27,6 +30,7 @@ class ProfileSnapshot {
     required this.mileageMethod,
     required this.accountCreatedAt,
     required this.tierEnforcementExempt,
+    this.premiumSource,
   });
 
   @override
@@ -39,7 +43,8 @@ class ProfileSnapshot {
       other.baseEntitled == baseEntitled &&
       other.mileageMethod == mileageMethod &&
       other.accountCreatedAt == accountCreatedAt &&
-      other.tierEnforcementExempt == tierEnforcementExempt;
+      other.tierEnforcementExempt == tierEnforcementExempt &&
+      other.premiumSource == premiumSource;
 
   @override
   int get hashCode => Object.hash(
@@ -51,6 +56,7 @@ class ProfileSnapshot {
     mileageMethod,
     accountCreatedAt,
     tierEnforcementExempt,
+    premiumSource,
   );
 }
 
@@ -86,5 +92,9 @@ ProfileSnapshot mergeProfile(ProfileSnapshot known, Map<String, dynamic>? row) {
       'tier_enforcement_exempt',
       known.tierEnforcementExempt,
     ),
+    // Null is a real answer here (no Premium), so only a missing key keeps the old value.
+    premiumSource: row.containsKey('premium_source')
+        ? (row['premium_source'] is String ? row['premium_source'] as String : null)
+        : known.premiumSource,
   );
 }

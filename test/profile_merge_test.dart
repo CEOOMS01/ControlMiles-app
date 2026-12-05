@@ -70,4 +70,36 @@ void main() {
     expect(merged.premiumEntitled, isTrue);
     expect(merged.accountCreatedAt, isNull);
   });
+  test('premium_source: a null from the server is a real answer (no Premium)', () {
+    const trial = ProfileSnapshot(
+      displayId: 'CM-1234',
+      firstName: 'Ana',
+      accountType: 'gig',
+      premiumEntitled: true,
+      baseEntitled: true,
+      mileageMethod: 'standard',
+      accountCreatedAt: null,
+      tierEnforcementExempt: false,
+      premiumSource: 'trial',
+    );
+    final ended = mergeProfile(trial, {'premium_entitled': false, 'premium_source': null});
+    expect(ended.premiumEntitled, isFalse);
+    expect(ended.premiumSource, isNull);
+  });
+
+  test('premium_source: a missing field keeps what the phone knew', () {
+    const trial = ProfileSnapshot(
+      displayId: 'CM-1234',
+      firstName: 'Ana',
+      accountType: 'gig',
+      premiumEntitled: true,
+      baseEntitled: true,
+      mileageMethod: 'standard',
+      accountCreatedAt: null,
+      tierEnforcementExempt: false,
+      premiumSource: 'trial',
+    );
+    expect(mergeProfile(trial, {'first_name': 'Ana'}).premiumSource, 'trial');
+    expect(mergeProfile(trial, {'premium_source': 'play'}).premiumSource, 'play');
+  });
 }

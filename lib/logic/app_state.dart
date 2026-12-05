@@ -86,6 +86,10 @@ class AppState extends ChangeNotifier {
   // vehicle count, PDF export limit) -- profiles.tier_enforcement_exempt,
   // same flag the 3 server-side enforcement points check first.
   bool _tierEnforcementExempt = false;
+  // Where Premium comes from (2026-12-05, profiles.premium_source): override | play |
+  // stripe | trial. 'trial' = the account's first 15 days, which are full Premium since
+  // Basic is no longer sold. Null = no Premium.
+  String? _premiumSource;
   // IRS Fase 3 (2026-08-28): which deduction method the driver states
   // they're using -- 'standard' or 'actual'. ControlMiles only ever
   // computes standard-mileage-rate figures; this exists so the report's
@@ -140,6 +144,12 @@ class AppState extends ChangeNotifier {
   String get accountType => _accountType;
   String? get defaultOrgId => _defaultOrgId;
   bool get premiumEntitled => _premiumEntitled;
+
+  /// Premium only because of the 15-day free trial (nothing bought yet).
+  bool get isPremiumTrial => _premiumEntitled && _premiumSource == 'trial';
+
+  /// Premium that the driver pays for (Play or the old Stripe plan), or a tester override.
+  bool get hasPaidPremium => _premiumEntitled && _premiumSource != 'trial';
   bool get baseEntitled => _baseEntitled;
   String get mileageMethod => _mileageMethod;
   bool get accountTypeChosen => _accountTypeChosen;
@@ -153,10 +163,9 @@ class AppState extends ChangeNotifier {
   // fn_enforce_vehicle_count_limit, check_and_log_pdf_export) -- these
   // getters are for instant client-side UX only, never the real floor.
   // ============================================================
-  // Explicit user requirement (2026-09-17): The free trial shortened
-  // from 30 to 15 days as part of the Gig tier restructuring (Basic
-  // $5.99, Premium $9.99, whose own free trial is a Google Play offer --
-  // not this client-side trial clock).
+  // Explicit user requirement (2026-09-17): the free trial is 15 days. Since
+  // 2026-12-05 only Premium is sold (monthly or yearly) and the trial is full
+  // Premium; the server ends it (expire_lapsed_play_subscriptions, hourly).
   static const int _freeTrialDays = 15;
 
   /// True once a Gig, non-exempt, non-subscribed account's 15-day trial
@@ -170,10 +179,12 @@ class AppState extends ChangeNotifier {
   }
 
   /// True during the automatic 15-day free trial -- never subscribed, trial not
-  /// yet expired. It is not a plan (2026-11-04): the Subscription screen shows
-  /// it only as a line of text above Basic and Premium.
+  /// yet expired. Since 2026-12-05 the trial is full Premium (the server marks it
+  /// premium_source = 'trial'); the Subscription screen shows it as a line of text
+  /// above the Premium card.
   bool get isOnFreeTrial {
     if (_tierEnforcementExempt) return false;
+    if (isPremiumTrial) return true;
     if (_premiumEntitled || _baseEntitled) return false;
     return !isFreeTrialExpired;
   }
@@ -244,7 +255,7 @@ class AppState extends ChangeNotifier {
     try {
       final data = await Supabase.instance.client
           .from('profiles')
-          .select('display_id, first_name, account_type, default_org_id, premium_entitled, base_entitled, mileage_method, created_at, tier_enforcement_exempt')
+          .select('display_id, first_name, account_type, default_org_id, premium_entitled, base_entitled, mileage_method, created_at, tier_enforcement_exempt, premium_source')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -263,6 +274,7 @@ class AppState extends ChangeNotifier {
           mileageMethod: _mileageMethod,
           accountCreatedAt: _accountCreatedAt,
           tierEnforcementExempt: _tierEnforcementExempt,
+          premiumSource: _premiumSource,
         ),
         data,
       );
@@ -275,6 +287,7 @@ class AppState extends ChangeNotifier {
       // Subscription-tier enforcement (2026-09-04) -- see isFreeTrialExpired.
       final DateTime? newAccountCreatedAt = merged.accountCreatedAt;
       final bool newTierEnforcementExempt = merged.tierEnforcementExempt;
+      final String? newPremiumSource = merged.premiumSource;
       bool changed = _userDisplayId != newDisplayId ||
           _firstName != newFirstName ||
           _accountType != newAccountType ||
@@ -282,7 +295,8 @@ class AppState extends ChangeNotifier {
           _baseEntitled != newBaseEntitled ||
           _mileageMethod != newMileageMethod ||
           _accountCreatedAt != newAccountCreatedAt ||
-          _tierEnforcementExempt != newTierEnforcementExempt;
+          _tierEnforcementExempt != newTierEnforcementExempt ||
+          _premiumSource != newPremiumSource;
 
       // BUG FIX (explicit user requirement, 2026-09-04, "Basic solo debe
       // ver el carrusel"): if Premium lapses (subscription cancelled,
@@ -311,6 +325,7 @@ class AppState extends ChangeNotifier {
         _mileageMethod = newMileageMethod;
         _accountCreatedAt = newAccountCreatedAt;
         _tierEnforcementExempt = newTierEnforcementExempt;
+        _premiumSource = newPremiumSource;
 
         final prefs = await SharedPreferences.getInstance();
         if (_userDisplayId != null) {
@@ -327,6 +342,11 @@ class AppState extends ChangeNotifier {
         await prefs.setBool('controlmiles_premium_entitled', _premiumEntitled);
         await prefs.setBool('controlmiles_base_entitled', _baseEntitled);
         await prefs.setBool('controlmiles_tier_enforcement_exempt', _tierEnforcementExempt);
+        if (_premiumSource != null) {
+          await prefs.setString('controlmiles_premium_source', _premiumSource!);
+        } else {
+          await prefs.remove('controlmiles_premium_source');
+        }
         if (_accountCreatedAt != null) {
           await prefs.setString('controlmiles_account_created_at', _accountCreatedAt!.toIso8601String());
         } else {
@@ -772,6 +792,7 @@ class AppState extends ChangeNotifier {
       _premiumEntitled = prefs.getBool('controlmiles_premium_entitled') ?? false;
       _baseEntitled = prefs.getBool('controlmiles_base_entitled') ?? false;
       _tierEnforcementExempt = prefs.getBool('controlmiles_tier_enforcement_exempt') ?? false;
+      _premiumSource = prefs.getString('controlmiles_premium_source');
       final cachedCreatedAt = prefs.getString('controlmiles_account_created_at');
       _accountCreatedAt = cachedCreatedAt != null ? DateTime.tryParse(cachedCreatedAt) : null;
       _accountTypeChosen = prefs.getBool('controlmiles_account_type_chosen') ?? false;
@@ -823,6 +844,7 @@ class AppState extends ChangeNotifier {
     await prefs.remove('controlmiles_premium_entitled');
     await prefs.remove('controlmiles_base_entitled');
     await prefs.remove('controlmiles_tier_enforcement_exempt');
+    await prefs.remove('controlmiles_premium_source');
     await prefs.remove('controlmiles_account_created_at');
     await prefs.remove('controlmiles_auto_detect_enabled');
     await prefs.remove('controlmiles_auto_detect_off_by_user');

@@ -103,7 +103,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
     setState(() => _loadingTier = 'plan');
     try {
-      await _billing.buy(product, changePeriod: widget.previewPrices == null && context.read<AppState>().premiumEntitled);
+      await _billing.buy(product, changePeriod: widget.previewPrices == null && context.read<AppState>().hasPaidPremium);
     } catch (e) {
       debugPrint('[Subscription] purchase launch failed: $e');
       if (!mounted) return;
@@ -334,7 +334,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   Widget build(BuildContext context) {
     final appState = context.watch<AppState>();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final premiumEntitled = appState.premiumEntitled;
+    // The free trial is Premium too (2026-12-05), but nothing is bought yet: the card
+    // offers the subscription, not a change of billing period.
+    final paidPremium = appState.hasPaidPremium;
     final onFreeTrial = appState.isOnFreeTrial;
     final trialDaysLeft = appState.freeTrialDaysLeft;
 
@@ -361,7 +363,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ),
             ),
           ],
-          _buildPlanCard(appState, isDark: isDark, isCurrent: premiumEntitled),
+          _buildPlanCard(appState, isDark: isDark, isCurrent: paidPremium),
           if (!_loadingProducts && !_storeAvailable) ...[
             const SizedBox(height: 16),
             Text(
@@ -369,7 +371,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               style: TextStyle(fontSize: 12.5, color: isDark ? Colors.white60 : const Color(0xFF6B6250)),
             ),
           ],
-          if (appState.baseEntitled || premiumEntitled) ...[
+          if (paidPremium || (appState.baseEntitled && !appState.isPremiumTrial)) ...[
             const SizedBox(height: 24),
             FilledButton.tonalIcon(
               onPressed: _manageSubscription,
