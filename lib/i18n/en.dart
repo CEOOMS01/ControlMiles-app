@@ -149,6 +149,7 @@ const Map<String, String> enTexts = {
   'shift_day_closed': "You ended your day.",
   'odometer_below_registered_error': "This reading is lower than the {value} mi already on record for this vehicle. Check that the right vehicle is selected.",
   'trip_discarded_no_miles': "Trips under 1 mile aren't saved.",
+  'trip_discarded_no_miles_gig': "Gig app trips under half a mile aren't saved.",
 
   // ============================================================
   // ODOMETER

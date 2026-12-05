@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../logic/trip_minimum.dart';
 import '../models/session_section.dart';
 import '../services/audit_service.dart';
 import '../services/cgc_governance_service.dart';
@@ -95,14 +96,18 @@ class TrackingController {
   // flow can tell the driver why the trip is not in their history.
   static const double minTrackedMiles = 0.05;
 
-  // A whole trip under one mile is not saved either, in any mode (2026-11-07, explicit
-  // decision; the DB deletes it the same way). minTrackedMiles stays the rule for one
-  // segment of a longer trip, so a short leg between two gig apps keeps its own miles.
-  static const double minTripMiles = 1.0;
+  // A whole trip under one mile is not saved either (2026-11-07, explicit decision; the
+  // DB deletes it the same way). Since 2026-11-25 a trip tied to a gig app from start to
+  // end is kept from half a mile, General keeps one mile: see TripMinimum. minTrackedMiles
+  // stays the rule for one segment of a longer trip, so a short leg between two gig apps
+  // keeps its own miles.
 
   /// True when the last successful stopTracking() closed a trip with no
   /// tracked miles, which the DB then discarded.
   static bool lastStopDiscarded = false;
+
+  /// When [lastStopDiscarded]: the trip was a gig-app one (so the half-mile rule applied).
+  static bool lastStopDiscardedWasGig = false;
 
   /// When the last trip closed (null before the first one this run). Automatic
   /// start waits a few minutes after it so a trip the driver just ended does
@@ -1035,15 +1040,19 @@ class TrackingController {
       // así el tiempo pausado o entre cambios de gig app no cuenta de más.
       int sessionDurationSeconds = 0;
       double sectionsMiles = 0;
+      // The gig app of every section: a trip tied to a gig app end to end has a lower
+      // minimum than a General one (TripMinimum).
+      final sectionApps = <String?>[];
       // The last segment's miles as STORED (endCurrentSection may cap them
       // below _totalSectionMiles) -- what the DB's empty-segment rule sees.
       double? lastSegmentStoredMiles;
       try {
         final sections = await Supabase.instance.client
             .from('session_sections')
-            .select('id, total_duration_seconds, total_miles')
+            .select('id, gig_app, total_duration_seconds, total_miles')
             .eq('session_id', activeSessionId!);
         for (final s in sections as List) {
+          sectionApps.add(s['gig_app'] as String?);
           if (s['id'] == activeSection?.id) {
             lastSegmentStoredMiles = (s['total_miles'] as num?)?.toDouble() ?? 0;
           }
@@ -1077,8 +1086,12 @@ class TrackingController {
 
       // Same test as the DB trigger: the update above just made the DB
       // delete this trip. Nothing left to seal.
-      final discarded = _totalSessionMiles < minTripMiles &&
-          sectionsMiles < minTripMiles;
+      final discarded = TripMinimum.isTooShort(
+        sessionMiles: _totalSessionMiles,
+        sectionsMiles: sectionsMiles,
+        gigApps: sectionApps,
+      );
+      lastStopDiscardedWasGig = discarded && TripMinimum.forSections(sectionApps) == TripMinimum.gigApp;
       _lastLoggedStopMiles = _totalSessionMiles;
 
       // Trip kept, but its LAST segment tracked nothing: the DB removes

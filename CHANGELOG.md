@@ -21,6 +21,13 @@ The shared Supabase backend stays here (`supabase/`).
   working for 3 days after it (grace period), nothing is erased on a doubt, and
   when it finally turns off the driver gets a notice (en + es).
   `lib/logic/plan_grace.dart`, `test/plan_grace_test.dart`.
+- Shorter minimum trip for gig apps (owner's decision, 2026-11-25): a trip tied to a
+  gig app from start to end is kept from **0.5 mile**; General trips, or any trip with a
+  General part, keep the 1 mile minimum. The app side is in `lib/logic/trip_minimum.dart`
+  (with its own message when a gig trip is too short). The database side is written in
+  `supabase/pending/20261125_gig_trip_minimum_half_mile.sql` and is **NOT applied**: apply
+  it only when this build is on Google Play, or older apps would say "not saved" for trips
+  the database kept.
 
 ## 1.3.39+79 - 2026-11-24
 

@@ -280,7 +280,13 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
 
     if (TrackingController.lastStopDiscarded && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(appState.tr('trip_discarded_no_miles'))),
+        SnackBar(
+          content: Text(appState.tr(
+            TrackingController.lastStopDiscardedWasGig
+                ? 'trip_discarded_no_miles_gig'
+                : 'trip_discarded_no_miles',
+          )),
+        ),
       );
     }
 

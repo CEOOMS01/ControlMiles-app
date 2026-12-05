@@ -149,6 +149,7 @@ const Map<String, String> esTexts = {
   'shift_day_closed': "Terminaste tu día.",
   'odometer_below_registered_error': "Esta lectura es menor que las {value} mi ya registradas para este vehículo. Revisa que tengas seleccionado el vehículo correcto.",
   'trip_discarded_no_miles': "Los viajes de menos de 1 milla no se guardan.",
+  'trip_discarded_no_miles_gig': "Los viajes de una app de reparto de menos de media milla no se guardan.",
 
   // ============================================================
   // ODOMETER (ODÓMETRO)
