@@ -222,7 +222,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ? 'account_plan_trial'
                   : appState.premiumEntitled
                       ? 'account_plan_premium'
-                      : 'account_plan_none'),
+                      : 'account_plan_simple'),
               isDark: isDark,
               onTap: () => Navigator.pushNamed(context, AppRoutes.subscription),
             ),

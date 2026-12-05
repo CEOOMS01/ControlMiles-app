@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../i18n/app_texts.dart';
 import '../models/gig_app.dart';
 import 'profile_merge.dart';
+import 'simple_mode.dart';
 import '../services/notification_service.dart';
 import '../services/supabase_bootstrap.dart';
 import '../services/auth_service.dart';
@@ -168,26 +169,21 @@ class AppState extends ChangeNotifier {
   // Premium; the server ends it (expire_lapsed_play_subscriptions, hourly).
   static const int _freeTrialDays = 15;
 
-  /// True once a Gig, non-exempt, non-subscribed account's 15-day trial
-  /// has run out -- the ONLY thing this blocks is starting a NEW trip
-  /// (see TrackingActionButton's canStart), never viewing existing data.
-  bool get isFreeTrialExpired {
-    if (_tierEnforcementExempt) return false;
-    if (_premiumEntitled || _baseEntitled) return false;
-    if (_accountCreatedAt == null) return false;
-    return DateTime.now().difference(_accountCreatedAt!).inDays > _freeTrialDays;
+  /// Simple mode (2026-12-05, lib/logic/simple_mode.dart): no Premium once the
+  /// 15-day Premium trial is over or Premium lapsed. The app is never blocked:
+  /// manual trips only, 40 a month, the last 30 days of history, no export, one
+  /// report by email. False until the profile has loaded (no flash of limits).
+  bool get isSimpleMode {
+    if (_tierEnforcementExempt || _premiumEntitled) return false;
+    return _accountCreatedAt != null;
   }
 
-  /// True during the automatic 15-day free trial -- never subscribed, trial not
-  /// yet expired. Since 2026-12-05 the trial is full Premium (the server marks it
-  /// premium_source = 'trial'); the Subscription screen shows it as a line of text
-  /// above the Premium card.
-  bool get isOnFreeTrial {
-    if (_tierEnforcementExempt) return false;
-    if (isPremiumTrial) return true;
-    if (_premiumEntitled || _baseEntitled) return false;
-    return !isFreeTrialExpired;
-  }
+  /// The oldest day Simple mode shows on History and Reports; null = no limit.
+  DateTime? get historyFloor => isSimpleMode ? SimpleMode.historyFloor(DateTime.now()) : null;
+
+  /// True during the 15-day free trial, which is full Premium (the server marks it
+  /// premium_source = 'trial'); the Subscription screen shows the days left.
+  bool get isOnFreeTrial => !_tierEnforcementExempt && isPremiumTrial;
 
   /// Days left in the free trial, floored at 0. Null when not
   /// applicable (subscribed, exempt, Fleet, or unknown account age).
@@ -284,7 +280,7 @@ class AppState extends ChangeNotifier {
       final bool newPremiumEntitled = merged.premiumEntitled;
       final bool newBaseEntitled = merged.baseEntitled;
       final String newMileageMethod = merged.mileageMethod;
-      // Subscription-tier enforcement (2026-09-04) -- see isFreeTrialExpired.
+      // Subscription-tier enforcement (2026-09-04) -- see isSimpleMode.
       final DateTime? newAccountCreatedAt = merged.accountCreatedAt;
       final bool newTierEnforcementExempt = merged.tierEnforcementExempt;
       final String? newPremiumSource = merged.premiumSource;

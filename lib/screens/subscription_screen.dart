@@ -363,6 +363,26 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ),
             ),
           ],
+          if (appState.isSimpleMode) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFBD5B26).withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFBD5B26).withValues(alpha: 0.35)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(appState.tr('simple_mode_title'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  const SizedBox(height: 6),
+                  Text(appState.tr('simple_mode_body'), style: const TextStyle(fontSize: 13.5, height: 1.45)),
+                ],
+              ),
+            ),
+          ],
           _buildPlanCard(appState, isDark: isDark, isCurrent: paidPremium),
           if (!_loadingProducts && !_storeAvailable) ...[
             const SizedBox(height: 16),

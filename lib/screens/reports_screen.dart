@@ -2,6 +2,8 @@
 // lib/screens/reports_screen.dart
 // Dark mode · Real DB data (sessions + session_sections) · Clean i18n
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +11,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 
 import '../logic/app_state.dart';
+import '../logic/simple_mode.dart';
 import '../i18n/app_texts.dart';
 import '../models/tracking_session.dart';
 import '../models/session_section.dart';
@@ -18,6 +21,7 @@ import '../routes/app_routes.dart';
 import '../services/report_service.dart';
 import '../widgets/cm_card_header.dart';
 import '../widgets/pinned_bar.dart';
+import '../widgets/simple_mode_banner.dart';
 import '../widgets/full_bleed.dart';
 import '../widgets/trip_route_image.dart';
 import '../utils/duration_format.dart';
@@ -167,6 +171,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     _loadSessions();
     _loadTodaySummary();
+    _loadSimpleReportState();
+  }
+
+  /// Simple mode: whether the one emailed report was already used (null = unknown).
+  bool? _simpleReportSent;
+
+  Future<void> _loadSimpleReportState() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null || !context.read<AppState>().isSimpleMode) return;
+    try {
+      final row = await Supabase.instance.client
+          .from('simple_mode_reports')
+          .select('user_id')
+          .eq('user_id', user.id)
+          .maybeSingle();
+      if (mounted) setState(() => _simpleReportSent = row != null);
+    } catch (_) {}
   }
 
   /// Lunes (ISO) de la semana en curso hasta hoy -- mismo criterio de
@@ -230,6 +251,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
     try {
       final user = Supabase.instance.client.auth.currentUser;
       if (user == null) return;
+
+      // Simple mode shows only the last 30 days (every trip stays saved).
+      final floor = context.read<AppState>().historyFloor;
+      final clampedStart = SimpleMode.clampStart(_dateRange.start, floor);
+      if (clampedStart != _dateRange.start) {
+        _dateRange = DateTimeRange(start: clampedStart, end: _dateRange.end);
+      }
 
       // Pages of 500 so a long history ("Total trips") is never cut at the server's row cap.
       final sessionsRaw = <dynamic>[];
@@ -692,7 +720,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             onPressed: () async {
               final picked = await showDateRangePicker(
                 context: context,
-                firstDate:        DateTime(2024),
+                firstDate:        context.read<AppState>().historyFloor ?? DateTime(2024),
                 lastDate:         DateTime.now(),
                 // BUG FIX (pedido explícito): el picker abría con el rango
                 // actual (hasta 12 meses) ya resaltado en el calendario --
@@ -1045,7 +1073,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       );
     }
 
-    return Padding(
+    final buttons = Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
       child: IntrinsicHeight(
         child: Row(
@@ -1055,6 +1083,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
             const SizedBox(width: 8),
             shortcut(Icons.route_rounded, appState.tr('total_trips'), _isAllTrips, _useAllTrips),
             const SizedBox(width: 8),
+            if (appState.isSimpleMode)
+              Expanded(child: _simpleReportButton(appState))
+            else
             Expanded(
               child: ElevatedButton(
                 onPressed: _sessions.isEmpty ? null : () => _chooseReportFormat(appState),
@@ -1080,6 +1111,106 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       ),
     );
+    if (!appState.isSimpleMode) return buttons;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [SimpleModeBanner(textKey: 'simple_mode_history_banner'), buttons],
+    );
+  }
+
+  /// Simple mode: the one report, sent to the account's email instead of exported.
+  Widget _simpleReportButton(AppState appState) {
+    final used = _simpleReportSent == true;
+    return ElevatedButton(
+      onPressed: used
+          ? () => Navigator.pushNamed(context, AppRoutes.subscription)
+          : (_sessions.isEmpty ? null : () => _emailSimpleReport(appState)),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: used ? Colors.grey.shade600 : Colors.red.shade700,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        elevation: 0,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(used ? Icons.lock_rounded : Icons.forward_to_inbox_rounded, size: 18),
+          const SizedBox(height: 4),
+          Text(appState.tr(used ? 'simple_report_used_btn' : 'simple_report_btn'),
+              maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _emailSimpleReport(AppState appState) async {
+    final email = Supabase.instance.client.auth.currentUser?.email ?? '';
+    final fmt = DateFormat.yMMMd(appState.currentLanguage.code);
+    final start = fmt.format(_dateRange.start);
+    final end = fmt.format(_dateRange.end);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(appState.tr('simple_report_confirm_title')),
+        content: Text(appState.tr('simple_report_confirm_body')
+            .replaceFirst('{start}', start)
+            .replaceFirst('{end}', end)
+            .replaceFirst('{trips}', '${_sessions.length}')
+            .replaceFirst('{email}', email)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(appState.tr('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(appState.tr('simple_report_send'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() {
+      _isLoading = true;
+      _progressMessage = appState.tr('generating_report_progress');
+    });
+    try {
+      final bytes = await ReportService.buildGlobalReport(
+        sessions:          _sessions,
+        sectionsBySession: _sections,
+        dateRange:         _dateRange,
+        userName:          _resolveUserName(),
+        userDisplayId:     appState.userDisplayId ?? '---',
+        mileageMethod:     appState.mileageMethod,
+        vehiclesUsed:      _vehiclesUsed,
+        periodCheckpointStart: _periodCheckpointStart,
+        periodCheckpointEnd:   _periodCheckpointEnd,
+        firstOdometerByVehicle: _firstOdometerByVehicle,
+      );
+      String day(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
+      await Supabase.instance.client.functions.invoke('email-simple-report', body: {
+        'pdf_base64': base64Encode(bytes),
+        'period_start': day(_dateRange.start),
+        'period_end': day(_dateRange.end),
+        'trip_count': _sessions.length,
+        'lang': appState.currentLanguage.code,
+      });
+      if (mounted) {
+        setState(() => _simpleReportSent = true);
+        _showSnack(appState.tr('simple_report_sent').replaceFirst('{email}', email));
+      }
+    } on FunctionException catch (e) {
+      final code = e.details is Map ? (e.details as Map)['error'] : null;
+      if (code == 'REPORT_ALREADY_SENT' && mounted) setState(() => _simpleReportSent = true);
+      if (mounted) {
+        _showSnack(
+          appState.tr(code == 'REPORT_ALREADY_SENT' ? 'simple_report_already_sent' : 'simple_report_failed'),
+          error: true,
+        );
+      }
+    } catch (e) {
+      debugPrint('[ReportsScreen] simple report error: $e');
+      if (mounted) _showSnack(appState.tr('simple_report_failed'), error: true);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   // ── Empty state ────────────────────────────────────────────

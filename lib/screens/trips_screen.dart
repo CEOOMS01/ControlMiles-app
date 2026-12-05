@@ -20,6 +20,7 @@ import '../widgets/brand_loader.dart';
 import '../widgets/purpose_prompt.dart';
 import '../widgets/trip_card.dart';
 import '../widgets/pinned_bar.dart';
+import '../widgets/simple_mode_banner.dart';
 import '../widgets/trip_edits.dart';
 import '../views/regular_trips_screen.dart';
 
@@ -64,6 +65,8 @@ class _TripsScreenState extends State<TripsScreen> {
     try {
       final userId = Supabase.instance.client.auth.currentUser?.id;
       if (userId == null) return;
+      // Simple mode shows only the last 30 days (every trip stays saved).
+      final floor = context.read<AppState>().historyFloor;
       // The whole history (2026-11-06), not just the last year: read in pages of
       // 500 until the server runs out, newest first.
       Future<List<Map<String, dynamic>>> allTrips() async {
@@ -75,6 +78,7 @@ class _TripsScreenState extends State<TripsScreen> {
               .eq('user_id', userId)
               // Personal trips only: fleet trips live in ControlMiles Fleet.
               .isFilter('organization_id', null)
+              .gte('start_time', (floor ?? DateTime.utc(2000)).toUtc().toIso8601String())
               .order('start_time', ascending: false)
               .range(from, from + 499);
           all.addAll((page as List).cast<Map<String, dynamic>>());
@@ -284,6 +288,8 @@ class _TripsScreenState extends State<TripsScreen> {
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        if (s.isSimpleMode)
+          const SliverToBoxAdapter(child: SimpleModeBanner(textKey: 'simple_mode_history_banner')),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           sliver: SliverToBoxAdapter(child: _monthHeader(s, dark, month)),

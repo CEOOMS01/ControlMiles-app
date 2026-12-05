@@ -335,6 +335,8 @@ class TrackingController {
           "is_closed": false,
           "total_miles": 0.0,
           "date_key": DateTime.now().toIso8601String().split('T')[0],
+          // Simple mode refuses trips the phone starts by itself (AUTOMATIC_TRIPS_PREMIUM).
+          "started_automatically": startedAutomatically,
         });
       } on PostgrestException catch (e) {
         if (e.code != '23505') rethrow;

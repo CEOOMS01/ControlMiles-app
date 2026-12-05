@@ -734,7 +734,6 @@ const Map<String, String> enTexts = {
   'account_vehicles': "Vehicles",
   'account_help': "Help and legal",
   'account_plan_premium': "Premium",
-  'account_plan_none': "No plan",
   'account_plan_trial': "Premium (free trial)",
   'my_work_title': "My work",
   'regular_trips_title': "Regular Trips",
@@ -1254,12 +1253,25 @@ const Map<String, String> enTexts = {
   // ============================================================
   // SUBSCRIPTION-TIER ENFORCEMENT (2026-09-04)
   // ============================================================
-  'free_trial_expired_title': 'Your free trial has ended',
-  'free_trial_expired_body': "Your 15-day free trial is over. Subscribe to Premium (monthly or yearly) to keep tracking trips.",
+  'simple_mode_trip_limit_title': "Monthly trip limit reached",
+  'simple_mode_trip_limit_body': "Simple mode allows 40 manual trips a month. Go Premium for unlimited trips that start by themselves.",
+  'automatic_trips_premium_error': "Automatic trips are part of Premium. In Simple mode, start and stop each trip yourself.",
+  'simple_mode_title': "You're on Simple mode",
+  'simple_mode_body': "Your 15 days of Premium are over. Simple mode keeps the app working with limits: you start and stop every trip yourself (up to 40 a month), 1 vehicle, the last 30 days of history and one report sent to your email. Premium brings back automatic trips, your whole history and unlimited reports.",
+  'simple_mode_history_banner': "Simple mode: you see the last 30 days. Older trips stay saved; Premium shows them again.",
+  'simple_report_btn': "Email my report",
+  'simple_report_used_btn': "Report used",
+  'simple_report_confirm_title': "Send your one report?",
+  'simple_report_confirm_body': "Simple mode includes one report in total. It will cover {start} to {end} ({trips} trips) and go to {email}. Send it now?",
+  'simple_report_send': "Send",
+  'simple_report_sent': "Report sent to {email}.",
+  'simple_report_already_sent': "Your Simple mode report was already sent. Premium gives you unlimited reports.",
+  'simple_report_failed': "The report couldn't be sent. Try again in a moment.",
+  'account_plan_simple': "Simple mode",
   'vehicle_limit_reached_title': 'Vehicle limit reached',
   'vehicle_limit_reached_body': 'Your plan allows up to {max} vehicle(s). Upgrade to add more.',
   'export_limit_reached_title': 'Export limit reached',
-  'export_limit_reached_body': "Without a subscription you can export 2 reports (PDF or CSV) per month. Subscribe to Premium for unlimited exports.",
+  'export_limit_reached_body': "Exporting reports is part of Premium. In Simple mode you get one report sent to your email.",
 
   // Fleet driver invite link (Sprint 1 close, 2026-09-09)
   'invite_landing_title': '{org} invited you to join',

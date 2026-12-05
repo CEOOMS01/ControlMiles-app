@@ -67,7 +67,10 @@ class AppError {
   static const emailAlreadyExists = AppError(401, 'email_already_exists');
   static const sessionExpired = AppError(402, 'session_expired_error');
   static const vehicleLimitReached = AppError(410, 'vehicle_limit_reached_error');
-  static const freeTrialExpired = AppError(411, 'free_trial_expired_body');
+  /// Simple mode: `SIMPLE_MODE_TRIP_LIMIT:40` (fn_enforce_trial_or_subscription).
+  static const simpleModeTripLimit = AppError(411, 'simple_mode_trip_limit_body');
+  /// Simple mode: the phone tried to start a trip by itself (`AUTOMATIC_TRIPS_PREMIUM`).
+  static const automaticTripsPremium = AppError(427, 'automatic_trips_premium_error');
   static const orgMembershipRevoked = AppError(412, 'org_access_revoked_body');
   static const fleetSubscriptionRequired = AppError(413, 'fleet_subscription_required_error');
   static const fleetGrowthRequired = AppError(414, 'fleet_growth_required_error');
@@ -138,7 +141,7 @@ class AppError {
   /// Maps a caught exception to the best-matching known AppError.
   /// Recognizes this project's own real exception shapes (Postgres
   /// RAISE EXCEPTION messages from the triggers/RPCs already in this
-  /// codebase -- VEHICLE_LIMIT_REACHED, FREE_TRIAL_EXPIRED,
+  /// codebase -- VEHICLE_LIMIT_REACHED, SIMPLE_MODE_TRIP_LIMIT,
   /// ORG_MEMBERSHIP_REVOKED -- and common Supabase Auth error text)
   /// rather than guessing. A message that isn't one of the
   /// specifically-named codes but also doesn't look like raw Postgres/
@@ -177,7 +180,8 @@ class AppError {
     }
 
     if (text.contains('VEHICLE_LIMIT_REACHED')) return vehicleLimitReached;
-    if (text.contains('FREE_TRIAL_EXPIRED')) return freeTrialExpired;
+    if (text.contains('SIMPLE_MODE_TRIP_LIMIT')) return simpleModeTripLimit;
+    if (text.contains('AUTOMATIC_TRIPS_PREMIUM')) return automaticTripsPremium;
     if (text.contains('ACTIVE_FLEET_TRIP')) return activeFleetTrip;
     if (text.contains('ACTIVE_PERSONAL_TRIP')) return activePersonalTrip;
     if (text.contains('ORG_MEMBERSHIP_REVOKED')) return orgMembershipRevoked;

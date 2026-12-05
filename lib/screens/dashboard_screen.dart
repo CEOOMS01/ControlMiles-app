@@ -33,6 +33,7 @@ import '../widgets/tracking_action_button.dart';
 import '../widgets/gig_app_selector.dart';
 import '../widgets/gps_issue_banner.dart';
 import '../logic/app_state.dart';
+import '../logic/simple_mode.dart';
 import '../services/permission_report_service.dart';
 import '../onboarding/product_tour.dart';
 
@@ -616,6 +617,29 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// A trip cannot record without location, so the Start button asks for it
   /// first (see PermissionGate) instead of starting something that fails.
   Future<bool> _ensureStartPermissions(AppState appState) => PermissionGate.ensure(context);
+
+  /// Simple mode: this month's personal trips already reached the limit (same count
+  /// as fn_enforce_trial_or_subscription). Any doubt lets the trip go; the server decides.
+  Future<bool> _simpleModeLimitReached(AppState appState) async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return false;
+    try {
+      final since = SimpleMode.tripCountSince(
+        accountCreatedAt: appState.accountCreatedAt,
+        now: DateTime.now(),
+      );
+      final rows = await Supabase.instance.client
+          .from('sessions')
+          .select('id')
+          .eq('user_id', user.id)
+          .isFilter('organization_id', null)
+          .gte('start_time', since.toIso8601String())
+          .limit(SimpleMode.monthlyTrips);
+      return (rows as List).length >= SimpleMode.monthlyTrips;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<void> _initDashboard() async {
     setState(() => loading = true);
@@ -1235,25 +1259,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                   _loadMonthSummary();
                   _maybeFirstTripTip();
                 },
-                // Subscription-tier enforcement (explicit user requirement,
-                // 2026-09-04): reuses the exact canStart/cannotStartMessage
-                // hook Fleet's DVIR gate already established -- Dashboard
-                // (Gig) never passed it before now. Only blocks STARTING a
-                // new trip; existing data/reports stay fully visible. Shows
-                // the same upgrade dialog auto_detect_apps_button.dart's
-                // premium gate already uses, not just a plain snackbar --
-                // canStart's own closure captures this build method's
-                // `context`, so a real dialog with a deep link to
-                // AppRoutes.subscription works fine here despite canStart's
-                // signature not passing one through.
+                // Simple mode (2026-12-05): the Start button always works without
+                // Premium, up to SimpleMode.monthlyTrips trips a month; past that a
+                // dialog points to Premium. The server enforces the same limit
+                // (SIMPLE_MODE_TRIP_LIMIT); this only says it before the trip starts.
                 canStart: () async {
-                      if (!appState.isFreeTrialExpired) return _ensureStartPermissions(appState);
-                      {
+                      if (appState.isSimpleMode && await _simpleModeLimitReached(appState)) {
+                        if (!context.mounted) return false;
                         await showDialog(
                           context: context,
                           builder: (ctx) => AlertDialog(
-                            title: Text(appState.tr('free_trial_expired_title')),
-                            content: Text(appState.tr('free_trial_expired_body')),
+                            title: Text(appState.tr('simple_mode_trip_limit_title')),
+                            content: Text(appState.tr('simple_mode_trip_limit_body')),
                             actions: [
                               TextButton(
                                 onPressed: () => Navigator.pop(ctx),
@@ -1271,6 +1288,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         );
                         return false;
                       }
+                      return _ensureStartPermissions(appState);
                     },
                 // No cannotStartMessage here on purpose -- the dialog above
                 // already tells the full story with a real upgrade CTA;

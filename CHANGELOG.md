@@ -13,6 +13,19 @@ The shared Supabase backend stays here (`supabase/`).
 
 ## 1.3.40+80 - 2026-12-05
 
+- **Simple mode instead of a blocked app after the trial** (owner's decision,
+  2026-12-05; never called "free"). When the 15-day Premium trial ends, or Premium
+  lapses, the app keeps working in Simple mode, limited on purpose: manual Start/Stop
+  only (the server refuses trips the phone starts by itself, `AUTOMATIC_TRIPS_PREMIUM`;
+  the app now sends `sessions.started_automatically`), 40 trips a month counted from the
+  end of the trial (`SIMPLE_MODE_TRIP_LIMIT:40`; the Start button says it first), 1
+  vehicle, no PDF/CSV export, History and Reports show the last 30 days (every trip stays
+  saved) and one report in total, sent to the account's email from Reports (edge
+  function `email-simple-report`, one row per account in `simple_mode_reports`).
+  Subscription shows a Simple mode card; Profile shows "Simple mode". Rules in
+  `lib/logic/simple_mode.dart`; migration `20261205210000_gig_simple_mode` in
+  controlmiles-backend. Needs that migration live BEFORE this build reaches phones (the
+  trip insert writes the new column).
 - **Only Premium is sold; the 15-day free trial is full Premium** (owner's decision,
   2026-12-05). Basic was deactivated in Play Console; manual Start/Stop stays part of
   Premium when the driver turns automatic detection off in Settings. A new account gets
@@ -22,7 +35,7 @@ The shared Supabase backend stays here (`supabase/`).
   trial; migration `20261205150000_gig_trial_is_premium` in controlmiles-backend); the
   app reads it to show "Free trial: N days left", to offer the subscription (not a
   change of billing period) during the trial, and to show the plan in Profile
-  ("Premium (free trial)", "Premium" or "No plan"). Texts that named Basic were
+  ("Premium (free trial)", "Premium" or, since Simple mode, "Simple mode"). Texts that named Basic were
   rewritten in the five languages; the unused `basic_plan` text was removed.
 - Automatic detection no longer switches itself off for a doubtful plan answer.
   Before, a missing profile row, an empty `premium_entitled` or a plan that lapsed
