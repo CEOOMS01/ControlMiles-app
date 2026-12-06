@@ -156,6 +156,13 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- Odometer text reading uses Google Play services' ML Kit model
+             (smaller app). Ask Play services to download it at install time,
+             not on the first odometer photo. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
     </application>
 
     <!-- ===================================================== -->
