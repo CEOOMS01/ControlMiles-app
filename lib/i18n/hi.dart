@@ -323,6 +323,7 @@ const Map<String, String> hiTexts = {
   'pro_plan': 'प्रो प्लान',
   'upgrade_plan': 'प्लान अपग्रेड करें',
   'manage_subscription': 'सब्सक्रिप्शन प्रबंधित करें',
+  'plan_from_other_store': "आपका प्लान किसी दूसरे डिवाइस या वेबसाइट पर खरीदा गया था। उसे वहीं प्रबंधित या रद्द करें जहाँ आपने खरीदा था।",
   'trial_period': 'ट्रायल पीरियड',
   'trial_expired': 'ट्रायल समाप्त',
   'subscription_active': 'सब्सक्रिप्शन सक्रिय',
@@ -628,6 +629,8 @@ const Map<String, String> hiTexts = {
   'have_account_prompt': "पहले से खाता है?",
   'create_account': "खाता बनाएँ",
   'google_sign_in_failed': "Google से साइन इन नहीं हो सका। फिर से कोशिश करें या अपना ईमेल इस्तेमाल करें।",
+  'continue_with_apple': "Apple के साथ जारी रखें",
+  'apple_sign_in_failed': "Apple से साइन इन नहीं हो पाया। फिर से कोशिश करें या अपना ईमेल इस्तेमाल करें।",
   'remember_my_email': "मेरा ईमेल याद रखें",
   'remember_my_driver_id': "मेरी ड्राइवर ID याद रखें",
   'stay_signed_in': "साइन इन रहें",
@@ -1328,4 +1331,16 @@ const Map<String, String> hiTexts = {
   'fleet_entry_not_team': "मालिक या एडमिन हैं? बदलें",
   'fleet_entry_not_admin': "टीम के सदस्य हैं? बदलें",
   'fleet_team_use_user_id': "टीम फ़्लीट के सदस्य अपने यूज़र आईडी से साइन इन करते हैं।",
+
+  // iPhone versions (2026-12-05): AppTexts uses `<key>__ios` on iOS when it exists,
+  // so iPhone users never read Google Play or Android.
+  'purchase_pending__ios': "आपका भुगतान लंबित है। App Store की पुष्टि होते ही प्लान सक्रिय हो जाएगा।",
+  'play_store_unavailable__ios': "इस डिवाइस पर App Store उपलब्ध नहीं है, इसलिए यहाँ प्लान नहीं खरीदे जा सकते।",
+  'perm_flow_location_why__ios': "ControlMiles आपकी यात्राओं के मील नापने के लिए फ़ोन के GPS का उपयोग करता है। जब iOS पूछे, तो “सटीक स्थान” चालू रखें।",
+  'perm_flow_motion_why__ios': "मोशन और फ़िटनेस ControlMiles को बताता है कि आप गाड़ी चला रहे हैं, इसलिए आपकी यात्रा अपने आप शुरू होती है और बैटरी बचाने के लिए यात्राओं के बीच GPS आराम करता है।",
+  'update_available_body__ios': "ControlMiles का नया संस्करण सुधारों के साथ तैयार है। कृपया App Store से अपडेट करें।",
+  'update_required_body__ios': "यह संस्करण अब समर्थित नहीं है। यात्राएँ ट्रैक करते रहने के लिए App Store से ControlMiles अपडेट करें।",
+  'auto_detect_status_listening__ios': "ऐप आप चुनते हैं",
+  'auto_detect_status_listening_subtitle__ios': "iPhone पर, यात्रा शुरू करने के लिए नीचे अपना ऐप टैप करें।",
+  'ptour_reliability_body__ios': "इन्हें जाँचें ताकि ControlMiles पूरी यात्रा रिकॉर्ड करता रहे।",
 };

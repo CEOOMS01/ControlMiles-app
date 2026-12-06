@@ -151,6 +151,9 @@ class AppState extends ChangeNotifier {
 
   /// Premium that the driver pays for (Play or the old Stripe plan), or a tester override.
   bool get hasPaidPremium => _premiumEntitled && _premiumSource != 'trial';
+
+  /// Where the paid plan was bought: 'play', 'apple' or 'stripe' (null otherwise).
+  String? get paidPremiumSource => hasPaidPremium && _premiumSource != 'override' ? _premiumSource : null;
   bool get baseEntitled => _baseEntitled;
   String get mileageMethod => _mileageMethod;
   bool get accountTypeChosen => _accountTypeChosen;

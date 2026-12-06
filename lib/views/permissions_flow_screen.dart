@@ -189,7 +189,7 @@ class _PermissionsFlowScreenState extends State<PermissionsFlowScreen> with Widg
         case PermKind.notifications:
           status = await Permission.notification.request();
         case PermKind.motion:
-          status = await Permission.activityRecognition.request();
+          status = await PermissionStatusService.motion.request();
         case PermKind.battery:
           status = await Permission.ignoreBatteryOptimizations.request();
         case PermKind.camera:

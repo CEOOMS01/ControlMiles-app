@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import '../services/login_prefs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -326,6 +327,21 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  // ====================== APPLE (iPhone) ======================
+  Future<void> _handleApple(AppState appState) async {
+    setState(() => _isLoading = true);
+    try {
+      final signedIn = await _authService.signInWithApple();
+      if (!signedIn || !mounted) return;
+      await _afterSuccessfulAuth(appState);
+    } catch (e) {
+      debugPrint('[Login] Apple sign-in failed: $e');
+      if (mounted) _showError(appState.tr('apple_sign_in_failed'));
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
   void _submit(AppState appState) {
     if (_isLoading) return;
     _handleAuth(appState);
@@ -498,9 +514,16 @@ class _LoginScreenState extends State<LoginScreen> {
             style: TextStyle(fontSize: 13.5, color: subColor),
           ),
           const SizedBox(height: 20),
-          ...[
+          // iPhone: Apple first, Google only once its iOS client exists (AuthService).
+          if (AuthService.appleAvailable) ...[
+            _buildAppleButton(appState, isDark),
+            const SizedBox(height: 12),
+          ],
+          if (AuthService.googleAvailable) ...[
             _buildGoogleButton(appState, isDark),
             const SizedBox(height: 16),
+          ],
+          if (AuthService.appleAvailable || AuthService.googleAvailable) ...[
             _buildOrDivider(appState, isDark),
             const SizedBox(height: 16),
           ],
@@ -545,6 +568,19 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ))
           .toList(),
+    );
+  }
+
+  // ====================== APPLE BUTTON ======================
+  // Apple's own button (its rules fix the logo and colors); same height and
+  // corners as the Google one so neither looks secondary.
+  Widget _buildAppleButton(AppState appState, bool isDark) {
+    return SignInWithAppleButton(
+      onPressed: _isLoading ? null : () => _handleApple(appState),
+      text: appState.tr('continue_with_apple'),
+      height: 52,
+      style: isDark ? SignInWithAppleButtonStyle.white : SignInWithAppleButtonStyle.black,
+      borderRadius: const BorderRadius.all(Radius.circular(14)),
     );
   }
 

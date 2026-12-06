@@ -359,6 +359,7 @@ const Map<String, String> frTexts = {
   'pro_plan': 'Plan pro',
   'upgrade_plan': 'Passer à un plan supérieur',
   'manage_subscription': 'Gérer l\'abonnement',
+  'plan_from_other_store': "Votre abonnement a été acheté sur un autre appareil ou sur le site web. Gérez-le ou résiliez-le là où vous l'avez acheté.",
   'trial_period': 'Période d\'essai',
   'trial_expired': 'Essai expiré',
   'subscription_active': 'Abonnement actif',
@@ -753,6 +754,8 @@ const Map<String, String> frTexts = {
   'have_account_prompt': "Vous avez déjà un compte ?",
   'create_account': "Créer un compte",
   'google_sign_in_failed': "La connexion avec Google a échoué. Réessayez ou utilisez votre e-mail.",
+  'continue_with_apple': "Continuer avec Apple",
+  'apple_sign_in_failed': "La connexion avec Apple n'a pas fonctionné. Réessayez ou utilisez votre e-mail.",
   'remember_my_email': "Se souvenir de mon e-mail",
   'remember_my_driver_id': "Se souvenir de mon ID conducteur",
   'stay_signed_in': "Rester connecté",
@@ -1346,4 +1349,16 @@ const Map<String, String> frTexts = {
   'fleet_entry_not_team': "Propriétaire ou administrateur ? Changer",
   'fleet_entry_not_admin': "Membre de l'équipe ? Changer",
   'fleet_team_use_user_id': "Les membres de la flotte d'équipe se connectent avec leur identifiant.",
+
+  // iPhone versions (2026-12-05): AppTexts uses `<key>__ios` on iOS when it exists,
+  // so iPhone users never read Google Play or Android.
+  'purchase_pending__ios': "Votre paiement est en attente. L'abonnement s'active dès que l'App Store le confirme.",
+  'play_store_unavailable__ios': "L'App Store n'est pas disponible sur cet appareil : impossible d'acheter un abonnement ici.",
+  'perm_flow_location_why__ios': "ControlMiles utilise le GPS de votre téléphone pour mesurer les miles de vos trajets. Quand iOS le demande, laissez « Position exacte » activée.",
+  'perm_flow_motion_why__ios': "Mouvements et forme indique à ControlMiles quand vous conduisez : votre trajet démarre tout seul et le GPS se repose entre les trajets pour économiser la batterie.",
+  'update_available_body__ios': "Une version plus récente de ControlMiles est prête, avec des améliorations. Mettez-la à jour depuis l'App Store.",
+  'update_required_body__ios': "Cette version n'est plus prise en charge. Mettez ControlMiles à jour depuis l'App Store pour continuer à suivre vos trajets.",
+  'auto_detect_status_listening__ios': "Vous choisissez l'app",
+  'auto_detect_status_listening_subtitle__ios': "Sur iPhone, touchez votre app ci-dessous pour démarrer le trajet.",
+  'ptour_reliability_body__ios': "Vérifiez ces points pour que ControlMiles enregistre tout le trajet.",
 };

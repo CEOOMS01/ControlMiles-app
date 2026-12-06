@@ -1,0 +1,54 @@
+# ControlMiles Gig on iPhone (2026-12-05): build on Codemagic's Macs and upload
+# to TestFlight, so no Mac is needed here. Started by hand from Codemagic.
+#
+# One-time setup (Codemagic web):
+#   1. Teams > Integrations > Developer Portal: add an App Store Connect API key
+#      (App Store Connect > Users and Access > Integrations > Team keys, role
+#      App Manager) and name it exactly "ControlMiles ASC".
+#   2. Codemagic creates the distribution certificate and provisioning profile
+#      itself from that key (ios_signing below).
+#   3. Fill APP_STORE_APPLE_ID below with the app's Apple ID (App Store Connect >
+#      the app > App Information > Apple ID, a number).
+workflows:
+  ios-testflight:
+    name: iOS to TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: ControlMiles ASC
+    environment:
+      flutter: 3.44.7
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.olimsys.controlmiles
+      vars:
+        APP_STORE_APPLE_ID: 0 # TODO: the app's Apple ID from App Store Connect
+    scripts:
+      - name: Get packages
+        script: flutter pub get
+      - name: Analyze and run the tests
+        script: |
+          flutter analyze
+          flutter test
+      - name: Install pods
+        script: |
+          cd ios && pod install --repo-update
+      - name: Use the signing profiles
+        script: xcode-project use-profiles
+      - name: Build the ipa
+        script: |
+          # The version name comes from pubspec.yaml; the build number is the
+          # last TestFlight build + 1 (iPhone builds count apart from Android's).
+          LAST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
+          flutter build ipa --release \
+            --build-number=$((LAST + 1)) \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

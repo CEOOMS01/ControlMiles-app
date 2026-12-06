@@ -351,6 +351,7 @@ const Map<String, String> zhTexts = {
   'pro_plan': '专业套餐',
   'upgrade_plan': '升级套餐',
   'manage_subscription': '管理订阅',
+  'plan_from_other_store': "你的方案是在其他设备或网站上购买的。请在购买的地方管理或取消。",
   'trial_period': '试用期',
   'trial_expired': '试用期已过期',
   'subscription_active': '订阅已激活',
@@ -755,6 +756,8 @@ const Map<String, String> zhTexts = {
   'have_account_prompt': "已有账户？",
   'create_account': "创建账户",
   'google_sign_in_failed': "Google 登录失败。请重试或使用邮箱登录。",
+  'continue_with_apple': "通过 Apple 继续",
+  'apple_sign_in_failed': "Apple 登录未成功。请重试或使用电子邮件。",
   'remember_my_email': "记住我的邮箱",
   'remember_my_driver_id': "记住我的司机 ID",
   'stay_signed_in': "保持登录",
@@ -1347,4 +1350,16 @@ const Map<String, String> zhTexts = {
   'fleet_entry_not_team': "是所有者或管理员？切换",
   'fleet_entry_not_admin': "是团队成员？切换",
   'fleet_team_use_user_id': "团队车队成员请使用用户 ID 登录。",
+
+  // iPhone versions (2026-12-05): AppTexts uses `<key>__ios` on iOS when it exists,
+  // so iPhone users never read Google Play or Android.
+  'purchase_pending__ios': "你的付款正在处理中。App Store 确认后方案即会生效。",
+  'play_store_unavailable__ios': "此设备不支持 App Store，因此无法在此购买方案。",
+  'perm_flow_location_why__ios': "ControlMiles 使用手机 GPS 测量行程里程。iOS 询问时，请保持“精确位置”开启。",
+  'perm_flow_motion_why__ios': "“运动与健身”会告诉 ControlMiles 您正在驾驶，行程便会自动开始，GPS 在两次行程之间休息以节省电量。",
+  'update_available_body__ios': "ControlMiles 的新版本已就绪，包含多项改进。请从 App Store 更新。",
+  'update_required_body__ios': "此版本已不再受支持。请从 App Store 更新 ControlMiles，以继续记录行程。",
+  'auto_detect_status_listening__ios': "由您选择应用",
+  'auto_detect_status_listening_subtitle__ios': "在 iPhone 上，点按下方的应用即可开始行程。",
+  'ptour_reliability_body__ios': "请检查以下设置，确保 ControlMiles 在整个行程中持续记录。",
 };

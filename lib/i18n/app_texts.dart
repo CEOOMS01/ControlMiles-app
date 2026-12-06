@@ -107,16 +107,30 @@ class AppTexts {
     AppLanguage.hi: LanguageData(code: 'hi', texts: hiTexts),
   };
 
+  /// iPhone texts (2026-12-05): on iOS a key with an `__ios` version (one that
+  /// names the App Store or iOS instead of Google Play or Android) uses it.
+  /// Tests can flip it.
+  static bool useIosTexts = defaultTargetPlatform == TargetPlatform.iOS;
+
+  static String? _lookup(Map<String, String>? texts, String key) {
+    if (texts == null) return null;
+    if (useIosTexts) {
+      final ios = texts['${key}__ios'];
+      if (ios != null) return ios;
+    }
+    return texts[key];
+  }
+
   /// Obtener texto traducido
   static String get(String key, String langCode) {
     final lang = AppLanguageExtension.fromCode(langCode);
-    final text = _languages[lang]?.texts[key];
+    final text = _lookup(_languages[lang]?.texts, key);
 
     if (text == null) {
       if (kDebugMode) {
         debugPrint('[AppTexts] Missing key "$key" in $langCode');
       }
-      return enTexts[key] ?? key;
+      return _lookup(enTexts, key) ?? key;
     }
 
     return text;
@@ -126,7 +140,7 @@ class AppTexts {
   static String getText(String key, AppLanguage language) {
     // English fallback so a key that's missing in one language never
     // shows up as a raw key on screen.
-    return _languages[language]?.texts[key] ?? enTexts[key] ?? key;
+    return _lookup(_languages[language]?.texts, key) ?? _lookup(enTexts, key) ?? key;
   }
 
   static List<AppLanguage> get supported => AppLanguage.values;

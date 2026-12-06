@@ -124,6 +124,8 @@ const Map<String, String> esTexts = {
   'have_account_prompt': "¿Ya tienes una cuenta?",
   'create_account': "Crear cuenta",
   'google_sign_in_failed': "No se pudo iniciar sesión con Google. Inténtalo de nuevo o usa tu correo.",
+  'continue_with_apple': "Continuar con Apple",
+  'apple_sign_in_failed': "El inicio con Apple no funcionó. Inténtalo de nuevo o usa tu correo.",
   'remember_my_email': "Recordar mi correo",
   'remember_my_driver_id': "Recordar mi user ID",
   'stay_signed_in': "Permanecer conectado",
@@ -568,6 +570,7 @@ const Map<String, String> esTexts = {
   'pro_plan': 'Plan pro',
   'upgrade_plan': 'Mejorar plan',
   'manage_subscription': 'Gestionar suscripción',
+  'plan_from_other_store': "Tu plan se compró en otro dispositivo o en la web. Gestiónalo o cancélalo donde lo compraste.",
   'trial_period': 'Período de prueba',
   'trial_expired': 'Prueba expirada',
   'subscription_active': 'Suscripción activa',
@@ -1375,4 +1378,16 @@ const Map<String, String> esTexts = {
   'fleet_entry_not_team': "¿Dueño o admin? Cambiar",
   'fleet_entry_not_admin': "¿Eres del equipo? Cambiar",
   'fleet_team_use_user_id': "Los miembros de Team fleet entran con su user ID.",
+
+  // iPhone versions (2026-12-05): AppTexts uses `<key>__ios` on iOS when it exists,
+  // so iPhone users never read Google Play or Android.
+  'purchase_pending__ios': "Tu pago está pendiente. El plan se activa en cuanto el App Store lo confirme.",
+  'play_store_unavailable__ios': "El App Store no está disponible en este dispositivo, así que aquí no se pueden comprar planes.",
+  'perm_flow_location_why__ios': "ControlMiles usa el GPS de tu teléfono para medir las millas de tus viajes. Cuando iOS pregunte, deja activada la \"Ubicación exacta\".",
+  'perm_flow_motion_why__ios': "Movimiento y forma física le avisa a ControlMiles cuando vas manejando, así tu viaje empieza solo y el GPS descansa entre viajes para ahorrar batería.",
+  'update_available_body__ios': "Hay una versión más nueva de ControlMiles con mejoras. Actualízala desde el App Store.",
+  'update_required_body__ios': "Esta versión ya no es compatible. Actualiza ControlMiles desde el App Store para seguir registrando tus viajes.",
+  'auto_detect_status_listening__ios': "Tú eliges la app",
+  'auto_detect_status_listening_subtitle__ios': "En iPhone, toca tu app abajo para empezar el viaje.",
+  'ptour_reliability_body__ios': "Revisa esto para que ControlMiles siga grabando durante todo el viaje.",
 };

@@ -45,7 +45,7 @@ class PermissionReportService {
         'p_location_state': locationState,
         'p_location_always': await Permission.locationAlways.isGranted,
         'p_notifications': await Permission.notification.isGranted,
-        'p_motion': await Permission.activityRecognition.isGranted,
+        'p_motion': await PermissionStatusService.motion.isGranted,
         'p_camera': await Permission.camera.isGranted,
         'p_battery_unrestricted':
             Platform.isAndroid ? await Permission.ignoreBatteryOptimizations.isGranted : null,

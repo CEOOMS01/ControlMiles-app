@@ -7,7 +7,7 @@
 		<key>CFBundleDevelopmentRegion</key>
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
 		<key>CFBundleDisplayName</key>
-		<string>Controlmiles</string>
+		<string>ControlMiles</string>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>
 		<key>CFBundleIdentifier</key>
@@ -26,7 +26,7 @@
 		<string>$(FLUTTER_BUILD_NUMBER)</string>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
-		<!-- Permission usage descriptions -- required by Apple review; the
+		<!-- Permission usage descriptions: required by Apple review; the
 	     freshly-scaffolded ios/ project had none of these at all (this
 	     platform target didn't exist in the repo until this pass). Copy
 	     mirrors the exact strings already shown in-app on the permissions
@@ -40,12 +40,34 @@
 		<string>ControlMiles collects location data to record your trips and calculate your mileage, even when the app is closed or not in use.</string>
 		<key>NSMotionUsageDescription</key>
 		<string>Used to detect when you start and stop driving.</string>
+		<!-- iOS readiness pass (2026-12-05). -->
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>Used to attach a photo of your odometer or a receipt that is already on your phone.</string>
+		<!-- iOS can give "approximate" location only; the GPS engine (Tracelet) asks for
+		     precise location for one trip with this text, under this exact key. -->
+		<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+		<dict>
+			<key>TraceletFullAccuracy</key>
+			<string>Precise location is needed to measure the real miles of your trip.</string>
+		</dict>
+		<!-- No audio mode: Tracelet's silent-audio keep-alive (preventSuspend) is off on
+		     iOS, Apple rejects audio used only to stay awake. Location keeps a trip alive. -->
 		<key>UIBackgroundModes</key>
 		<array>
 			<string>location</string>
 			<string>fetch</string>
 			<string>processing</string>
 		</array>
+		<!-- Required by App Store Connect whenever "processing" is declared. -->
+		<key>BGTaskSchedulerPermittedIdentifiers</key>
+		<array>
+			<string>com.tracelet.schedule.start</string>
+			<string>com.tracelet.schedule.stop</string>
+			<string>com.tracelet.periodic.refresh</string>
+		</array>
+		<!-- Only standard HTTPS: no export compliance question on every upload. -->
+		<key>ITSAppUsesNonExemptEncryption</key>
+		<false/>
 		<key>UIApplicationSceneManifest</key>
 		<dict>
 			<key>UIApplicationSupportsMultipleScenes</key>

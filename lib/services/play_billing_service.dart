@@ -15,6 +15,13 @@
 //
 // The purchase stream is listened to from app start (main.dart), so a
 // purchase that finishes while the app was closed is still processed.
+//
+// iPhone (2026-12-05): the same class buys through the App Store (StoreKit 2,
+// same product ids, one subscription group). The user id goes as the
+// appAccountToken, the transaction id goes to verify-app-store-purchase, which
+// asks Apple's App Store Server API for the real state. Renewals and
+// cancellations reach the server through app-store-notifications. Switching
+// monthly <-> yearly is Apple's own upgrade/downgrade inside the group.
 
 import 'dart:async';
 
@@ -49,6 +56,8 @@ class PlayBillingService {
   static const _soldProductIds = {premiumProductId, premiumAnnualProductId};
 
   final InAppPurchase _iap = InAppPurchase.instance;
+
+  static bool get _isIOS => defaultTargetPlatform == TargetPlatform.iOS;
   StreamSubscription<List<PurchaseDetails>>? _subscription;
   Future<void> Function()? _onVerified;
 
@@ -81,6 +90,9 @@ class PlayBillingService {
   /// upgrading. Also verifies any owned purchase the server never confirmed
   /// (e.g. the app was killed mid-verification), before Google refunds it.
   Future<void> refreshOwned() async {
+    // iPhone: Apple's server notifications keep the plan current, and a purchase
+    // the app never finished comes back on the purchase stream at start.
+    if (_isIOS) return;
     try {
       if (!await _iap.isAvailable()) return;
       final addition = _iap.getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
@@ -130,6 +142,12 @@ class PlayBillingService {
     ProductDetails? annual;
     for (final p in response.productDetails) {
       final period = billingPeriod(p);
+      if (_isIOS) {
+        // The App Store has no base plans or offers: one product per price.
+        if (period == 'P1M') monthly = p;
+        if (period == 'P1Y') annual = p;
+        continue;
+      }
       if (period == 'P1M') {
         if (monthly == null || (_offerId(p) != null && _offerId(monthly) == null)) monthly = p;
       } else if (period == 'P1Y') {
@@ -147,14 +165,28 @@ class PlayBillingService {
   }
 
   /// ISO 8601 period of the recurring price: "P1M" monthly, "P1Y" yearly.
-  static String? billingPeriod(ProductDetails product) =>
-      _offer(product)?.pricingPhases.last.billingPeriod;
+  /// On the App Store the product id says it (one product per price).
+  static String? billingPeriod(ProductDetails product) {
+    if (product is GooglePlayProductDetails) return _offer(product)?.pricingPhases.last.billingPeriod;
+    return switch (product.id) {
+      premiumProductId => 'P1M',
+      premiumAnnualProductId => 'P1Y',
+      _ => null,
+    };
+  }
+
+  /// The recurring price in micros: Play's last pricing phase, or the App Store
+  /// product's own price.
+  static int? _recurringMicros(ProductDetails product) {
+    if (product is GooglePlayProductDetails) return _offer(product)?.pricingPhases.last.priceAmountMicros;
+    return product.rawPrice > 0 ? (product.rawPrice * 1000000).round() : null;
+  }
 
   /// How much cheaper the yearly price is than twelve months, in whole percent, or null
   /// when either price is unknown.
   static int? savingsPercent(ProductDetails? monthly, ProductDetails? annual) {
-    final m = monthly == null ? null : _offer(monthly)?.pricingPhases.last.priceAmountMicros;
-    final a = annual == null ? null : _offer(annual)?.pricingPhases.last.priceAmountMicros;
+    final m = monthly == null ? null : _recurringMicros(monthly);
+    final a = annual == null ? null : _recurringMicros(annual);
     if (m == null || a == null || m <= 0) return null;
     final pct = ((1 - a / (m * 12)) * 100).round();
     return pct > 0 ? pct : null;
@@ -180,6 +212,16 @@ class PlayBillingService {
   Future<void> buy(ProductDetails product, {bool changePeriod = false}) async {
     final userId = Supabase.instance.client.auth.currentUser?.id;
     if (userId == null) throw Exception('Not signed in');
+
+    if (_isIOS) {
+      // The user id becomes the purchase's appAccountToken (it is a UUID), so the
+      // server can tell whose purchase it is. Apple handles monthly <-> yearly.
+      DiagLog.add('billing buy', {'product': product.id, 'store': 'app_store'});
+      await _iap.buyNonConsumable(
+        purchaseParam: PurchaseParam(productDetails: product, applicationUserName: userId),
+      );
+      return;
+    }
 
     final owned = _ownedSubscription;
     DiagLog.add('billing buy', {'product': product.id, 'change': owned != null, 'period': changePeriod});
@@ -231,14 +273,24 @@ class PlayBillingService {
   Future<void> _verifyAndComplete(PurchaseDetails purchase, {bool quiet = false}) async {
     if (!productIds.contains(purchase.productID)) return;
     try {
-      final response = await Supabase.instance.client.functions.invoke(
-        'verify-play-purchase',
-        body: {
-          'productId': purchase.productID,
-          // On Android this is the Play purchase token.
-          'purchaseToken': purchase.verificationData.serverVerificationData,
-        },
-      );
+      if (_isIOS && (purchase.purchaseID ?? '').isEmpty) throw Exception('App Store purchase without a transaction id');
+      final response = _isIOS
+          ? await Supabase.instance.client.functions.invoke(
+              'verify-app-store-purchase',
+              body: {
+                'productId': purchase.productID,
+                // The App Store transaction id; the server asks Apple about it.
+                'transactionId': purchase.purchaseID,
+              },
+            )
+          : await Supabase.instance.client.functions.invoke(
+              'verify-play-purchase',
+              body: {
+                'productId': purchase.productID,
+                // On Android this is the Play purchase token.
+                'purchaseToken': purchase.verificationData.serverVerificationData,
+              },
+            );
       final data = response.data;
       DiagLog.add('billing server answered', {'product': purchase.productID, 'http': response.status, 'quiet': quiet});
       if (data is Map && data['configured'] == false) {

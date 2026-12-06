@@ -491,6 +491,9 @@ class AutoTripDetectionService {
       await _autoStartTrip('custom');
       return;
     }
+    // iPhone never tells an app which other app is open, so Apps mode is manual
+    // there: the driver taps their app (plan-iphone-controlmiles-2026-11-07).
+    if (!GigAppDetectionService.instance.isSupported) return;
     final now = DateTime.now();
     final last = _lastAppLookupAt;
     if (last != null && now.difference(last) < _appLookupEvery) return;

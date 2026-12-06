@@ -124,6 +124,8 @@ const Map<String, String> enTexts = {
   'have_account_prompt': "Already have an account?",
   'create_account': "Create account",
   'google_sign_in_failed': "Google sign-in didn't work. Try again or use your email.",
+  'continue_with_apple': "Continue with Apple",
+  'apple_sign_in_failed': "Apple sign-in didn't work. Try again or use your email.",
   'remember_my_email': "Remember my email",
   'remember_my_driver_id': "Remember my user ID",
   'stay_signed_in': "Stay signed in",
@@ -578,6 +580,7 @@ const Map<String, String> enTexts = {
   'pro_plan': 'Pro plan',
   'upgrade_plan': 'Upgrade plan',
   'manage_subscription': 'Manage subscription',
+  'plan_from_other_store': "Your plan was bought on another device or on the website. Manage or cancel it where you bought it.",
   'trial_period': 'Trial period',
   'trial_expired': 'Trial expired',
   'subscription_active': 'Subscription active',
@@ -1412,4 +1415,16 @@ const Map<String, String> enTexts = {
   'fleet_entry_not_team': "Owner or admin? Change",
   'fleet_entry_not_admin': "Part of the team? Change",
   'fleet_team_use_user_id': "Team fleet members sign in with their user ID.",
+
+  // iPhone versions (2026-12-05): AppTexts uses `<key>__ios` on iOS when it exists,
+  // so iPhone users never read Google Play or Android.
+  'purchase_pending__ios': "Your payment is pending. Your plan turns on as soon as the App Store confirms it.",
+  'play_store_unavailable__ios': "The App Store isn't available on this device, so plans can't be bought here.",
+  'perm_flow_location_why__ios': "ControlMiles uses your phone's GPS to measure the miles of your trips. When iOS asks, keep \"Precise Location\" on.",
+  'perm_flow_motion_why__ios': "Motion & Fitness tells ControlMiles when you are driving, so your trip starts by itself and the GPS can rest between drives to save battery.",
+  'update_available_body__ios': "A newer version of ControlMiles is ready with improvements. Update it from the App Store.",
+  'update_required_body__ios': "This version is no longer supported. Please update ControlMiles from the App Store to keep tracking your trips.",
+  'auto_detect_status_listening__ios': "You choose the app",
+  'auto_detect_status_listening_subtitle__ios': "On iPhone, tap your app below to start the trip.",
+  'ptour_reliability_body__ios': "Check these so ControlMiles keeps recording all through a trip.",
 };

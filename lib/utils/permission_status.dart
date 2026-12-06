@@ -10,6 +10,8 @@
 //    enough to keep a trip recording once the app is in the background.
 
 
+import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:permission_handler/permission_handler.dart';
@@ -20,6 +22,11 @@ enum PermKind { location, locationAlways, notifications, motion, battery, camera
 
 class PermissionStatusService {
   PermissionStatusService._();
+
+  /// "Knows when you are driving": Android calls it activity recognition, iOS
+  /// "Motion & Fitness", which permission_handler names sensors. Asking iOS for
+  /// activityRecognition answers nothing useful, so the motion step never passed.
+  static Permission get motion => Platform.isIOS ? Permission.sensors : Permission.activityRecognition;
 
   /// False only when the driver gave approximate location (Android 12+).
   /// Any failure to find out counts as precise: never nag on a guess.
@@ -41,7 +48,7 @@ class PermissionStatusService {
       case PermKind.notifications:
         return Permission.notification.isGranted;
       case PermKind.motion:
-        return Permission.activityRecognition.isGranted;
+        return motion.isGranted;
       case PermKind.battery:
         return Permission.ignoreBatteryOptimizations.isGranted;
       case PermKind.camera:

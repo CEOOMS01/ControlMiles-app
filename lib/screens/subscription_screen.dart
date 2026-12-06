@@ -10,13 +10,16 @@
 // screen never grants anything: PlayBillingService sends each purchase to
 // verify-play-purchase, which checks it with Google before turning the plan on.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../legal/legal_documents.dart';
 import '../logic/app_state.dart';
 import '../services/play_billing_service.dart';
+import 'legal_document_screen.dart';
 
 class SubscriptionScreen extends StatefulWidget {
   const SubscriptionScreen({super.key, this.previewPrices});
@@ -125,13 +128,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
   }
 
-  /// Google Play's own subscription page for this app (cancel, change
-  /// payment method, see renewal date).
+  /// The store's own subscription page (cancel, change payment method, see
+  /// renewal date): Google Play on Android, the App Store on iPhone.
   Future<void> _manageSubscription() async {
     final uri = Uri.parse(
-      'https://play.google.com/store/account/subscriptions?package=com.olimsys.controlmiles',
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? 'https://apps.apple.com/account/subscriptions'
+          : 'https://play.google.com/store/account/subscriptions?package=com.olimsys.controlmiles',
     );
     await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  void _openLegal(String titleKey, String body) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => LegalDocumentScreen(titleKey: titleKey, body: body)),
+    );
   }
 
   String _monthlyLabel() => widget.previewPrices?.monthly ??
@@ -199,7 +211,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
   /// The one plan. Monthly and yearly are two ways to pay for it: the choice only
   /// appears when Play offers both.
-  Widget _buildPlanCard(AppState appState, {required bool isDark, required bool isCurrent}) {
+  /// [otherStore]: the plan is paid in another store (Google Play on an iPhone, the
+  /// App Store on Android, or the website): no buy button here, so nobody pays twice.
+  Widget _buildPlanCard(AppState appState, {required bool isDark, required bool isCurrent, bool otherStore = false}) {
     final isLoading = _loadingTier == 'plan';
     final both = widget.previewPrices != null || (_monthly != null && _annual != null);
     final annualSelected = both && _chooseAnnual;
@@ -285,7 +299,12 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          ...[
+          if (otherStore)
+            Text(
+              appState.tr('plan_from_other_store'),
+              style: TextStyle(fontSize: 13, height: 1.4, color: isDark ? Colors.white70 : const Color(0xFF6B6250)),
+            )
+          else ...[
             if (both) ...[
               Row(
                 children: [
@@ -337,6 +356,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     // The free trial is Premium too (2026-12-05), but nothing is bought yet: the card
     // offers the subscription, not a change of billing period.
     final paidPremium = appState.hasPaidPremium;
+    final thisStore = defaultTargetPlatform == TargetPlatform.iOS ? 'apple' : 'play';
+    final source = appState.paidPremiumSource;
+    final otherStore = source != null && source != thisStore;
     final onFreeTrial = appState.isOnFreeTrial;
     final trialDaysLeft = appState.freeTrialDaysLeft;
 
@@ -383,7 +405,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ),
             ),
           ],
-          _buildPlanCard(appState, isDark: isDark, isCurrent: paidPremium),
+          _buildPlanCard(appState, isDark: isDark, isCurrent: paidPremium, otherStore: otherStore),
           if (!_loadingProducts && !_storeAvailable) ...[
             const SizedBox(height: 16),
             Text(
@@ -391,7 +413,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               style: TextStyle(fontSize: 12.5, color: isDark ? Colors.white60 : const Color(0xFF6B6250)),
             ),
           ],
-          if (paidPremium || (appState.baseEntitled && !appState.isPremiumTrial)) ...[
+          if (!otherStore && (paidPremium || (appState.baseEntitled && !appState.isPremiumTrial))) ...[
             const SizedBox(height: 24),
             FilledButton.tonalIcon(
               onPressed: _manageSubscription,
@@ -404,6 +426,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           TextButton(
             onPressed: _loadingTier == 'restore' ? null : () => _restore(appState),
             child: Text(appState.tr('restore_purchases')),
+          ),
+          // The App Store asks every subscription screen to link its terms and
+          // privacy policy (2026-12-05); shown on Android too.
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              TextButton(
+                onPressed: () => _openLegal('terms_conditions', termsOfServiceEn),
+                child: Text(appState.tr('terms_conditions'), style: const TextStyle(fontSize: 12.5)),
+              ),
+              const Text('·'),
+              TextButton(
+                onPressed: () => _openLegal('privacy_policy', privacyPolicyEn),
+                child: Text(appState.tr('privacy_policy'), style: const TextStyle(fontSize: 12.5)),
+              ),
+            ],
           ),
         ],
       ),

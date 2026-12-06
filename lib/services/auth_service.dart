@@ -1,8 +1,12 @@
 // Olympus Mont Systems LLC - ControlMiles
 // lib/services/auth_service.dart - PRODUCTION READY
 
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
@@ -238,12 +242,30 @@ class AuthService {
   // ════════════════════════════════════════════════════════════
   static const _googleWebClientId =
       '961384108906-3a1jsdi3rp7ch003j1tjdq13bcfsuq6f.apps.googleusercontent.com';
+  // iPhone (2026-12-05): Google sign-in on iOS needs its own "iOS" OAuth client
+  // in that Google Cloud project, for bundle com.olimsys.controlmiles, plus its
+  // reversed id as a URL scheme in ios/Runner/Info.plist and the client id added
+  // to Supabase's Google provider (with "Skip nonce check" on). Until that exists
+  // this stays empty and the iPhone shows Apple and email sign-in only.
+  static const _googleIosClientId = '';
   static bool _googleInitialized = false;
+
+  static bool get _isIOS => defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// Whether the login screen offers Google on this phone.
+  static bool get googleAvailable => !_isIOS || _googleIosClientId.isNotEmpty;
+
+  /// Sign in with Apple is offered on iPhone (App Store rule 4.8 requires it
+  /// next to Google). Android would need Apple's web flow; not offered there.
+  static bool get appleAvailable => _isIOS;
 
   Future<bool> signInWithGoogle() async {
     final google = GoogleSignIn.instance;
     if (!_googleInitialized) {
-      await google.initialize(serverClientId: _googleWebClientId);
+      await google.initialize(
+        clientId: _isIOS ? _googleIosClientId : null,
+        serverClientId: _googleWebClientId,
+      );
       _googleInitialized = true;
     }
     final GoogleSignInAccount account;
@@ -264,6 +286,55 @@ class AuthService {
       provider: OAuthProvider.google,
       idToken: idToken,
     );
+    return true;
+  }
+
+  // ════════════════════════════════════════════════════════════
+  // APPLE (2026-12-05, iPhone). Apple's native sheet, then its identity token is
+  // exchanged for a Supabase session, as with Google. The nonce goes to Apple
+  // hashed and to Supabase raw, so a token cannot be replayed. Supabase's Apple
+  // provider must list com.olimsys.controlmiles as a client id.
+  // Apple gives the name only the first time an Apple ID signs in to this app:
+  // it is saved then, and only into an empty profile name.
+  // Returns false when the driver closed the sheet (not an error).
+  // ════════════════════════════════════════════════════════════
+  Future<bool> signInWithApple() async {
+    final rawNonce = _supabase.auth.generateRawNonce();
+    final hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString();
+    final AuthorizationCredentialAppleID credential;
+    try {
+      credential = await SignInWithApple.getAppleIDCredential(
+        scopes: [AppleIDAuthorizationScopes.email, AppleIDAuthorizationScopes.fullName],
+        nonce: hashedNonce,
+      );
+    } on SignInWithAppleAuthorizationException catch (e) {
+      if (e.code == AuthorizationErrorCode.canceled) return false;
+      rethrow;
+    }
+    final idToken = credential.identityToken;
+    if (idToken == null) throw Exception('Apple did not return an identity token');
+    final res = await _supabase.auth.signInWithIdToken(
+      provider: OAuthProvider.apple,
+      idToken: idToken,
+      nonce: rawNonce,
+    );
+
+    final first = credential.givenName?.trim() ?? '';
+    final last = credential.familyName?.trim() ?? '';
+    final userId = res.user?.id;
+    if (userId != null && (first.isNotEmpty || last.isNotEmpty)) {
+      try {
+        final row = await _supabase.from('profiles').select('first_name, last_name').eq('id', userId).maybeSingle();
+        final update = <String, String>{
+          if (first.isNotEmpty && ((row?['first_name'] as String?) ?? '').trim().isEmpty) 'first_name': first,
+          if (last.isNotEmpty && ((row?['last_name'] as String?) ?? '').trim().isEmpty) 'last_name': last,
+        };
+        if (update.isNotEmpty) await _supabase.from('profiles').update(update).eq('id', userId);
+      } catch (e) {
+        // The account works without it; the driver can type the name in Profile.
+        debugPrint('[AuthService] saving the Apple name failed: $e');
+      }
+    }
     return true;
   }
 

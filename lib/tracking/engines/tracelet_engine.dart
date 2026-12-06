@@ -179,8 +179,13 @@ class TraceletEngine {
               notificationShowTimer: false,
             ),
           ),
+          // preventSuspend keeps iOS awake with silent audio, which needs the
+          // "audio" background mode, and Apple rejects audio used only to stay
+          // awake (rule 2.5.4). Off (2026-12-05): during a trip the location
+          // updates keep the app running; between trips Tracelet's motion
+          // detection wakes it.
           ios: tl.IosConfig(
-            preventSuspend: true,
+            preventSuspend: false,
           ),
           logger: tl.LoggerConfig(logLevel: tl.LogLevel.off, debug: false),
         ),
