@@ -569,6 +569,7 @@ class TrackingController {
           'session_status': 'closed',
           'is_closed': true,
           'end_time': DateTime.now().toUtc().toIso8601String(),
+          'end_reason': TripEndReason.interrupted,
         })
         .eq('id', sessionId)
         .eq('is_closed', false);
@@ -674,7 +675,9 @@ class TrackingController {
   // que fallen esos NO debe reportar "la pausa falló" si el core ya
   // quedó bien guardado (eso sería peor: mostraría "sigue corriendo"
   // sobre un viaje que en realidad ya se pausó bien).
-  static Future<bool> pauseTracking() async {
+  /// [reason]: who paused it, saved on the segment (sections.pause_reason) and in the
+  /// audit trail: [TripPauseReason.manual] (the driver) or what the phone saw.
+  static Future<bool> pauseTracking({String reason = TripPauseReason.manual}) async {
     if (currentState != TrackingState.running) return false;
 
     try {
@@ -687,6 +690,7 @@ class TrackingController {
             .from('session_sections')
             .update({
               'section_status': 'paused',
+              'pause_reason': reason,
               'total_miles': _totalSectionMiles,
               'total_duration_seconds': elapsedSeconds,
               'end_time': DateTime.now().toUtc().toIso8601String(),
@@ -717,7 +721,7 @@ class TrackingController {
             sessionId: activeSessionId!,
             sectionId: activeSection?.id ?? '',
             eventType: "TRACKING_PAUSED",
-            payload: {"miles": _totalSectionMiles},
+            payload: {"miles": _totalSectionMiles, "reason": reason},
           );
         }
 
@@ -754,7 +758,7 @@ class TrackingController {
     try {
       await Supabase.instance.client
           .from('session_sections')
-          .update({'section_status': 'active', 'end_time': null})
+          .update({'section_status': 'active', 'end_time': null, 'pause_reason': null})
           .eq('id', activeSection!.id);
 
       // Solo tras confirmar la DB se arranca GPS real y el reloj de
@@ -789,7 +793,7 @@ class TrackingController {
         try {
           await Supabase.instance.client
               .from('session_sections')
-              .update({'section_status': 'paused'})
+              .update({'section_status': 'paused', 'pause_reason': TripPauseReason.resumeFailed})
               .eq('id', activeSection!.id);
         } catch (e) {
           _logError('RESUME_REVERT_ERROR', e.toString());
@@ -997,16 +1001,27 @@ class TrackingController {
   /// phone closes later on; null = now.
   static int _stopsInProgress = 0;
 
-  static Future<bool> stopTracking({bool askPurposeInApp = false, DateTime? endedAt}) async {
+  /// [reason]: who ended it, saved on the trip (sessions.end_reason):
+  /// [TripEndReason.manual] (End trip) or [TripEndReason.still] (the phone, after the
+  /// car stood still).
+  static Future<bool> stopTracking({
+    bool askPurposeInApp = false,
+    DateTime? endedAt,
+    String reason = TripEndReason.manual,
+  }) async {
     _stopsInProgress++;
     try {
-      return await _stopTrackingNow(askPurposeInApp: askPurposeInApp, endedAt: endedAt);
+      return await _stopTrackingNow(askPurposeInApp: askPurposeInApp, endedAt: endedAt, reason: reason);
     } finally {
       _stopsInProgress--;
     }
   }
 
-  static Future<bool> _stopTrackingNow({bool askPurposeInApp = false, DateTime? endedAt}) async {
+  static Future<bool> _stopTrackingNow({
+    bool askPurposeInApp = false,
+    DateTime? endedAt,
+    String reason = TripEndReason.manual,
+  }) async {
     if (currentState == TrackingState.idle || activeSessionId == null) {
       // BUG FIX: this guard used to return false completely silently --
       // if this were ever hit for a trip the user could still see on
@@ -1079,6 +1094,7 @@ class TrackingController {
             'session_status': 'closed',
             'is_closed': true,
             'end_time': (endedAt ?? DateTime.now()).toUtc().toIso8601String(),
+            'end_reason': reason,
             // A trip's miles are the sum of its gig-app segments (the DB
             // enforces the same on close, trg_session_miles_from_sections).
             'total_miles': sectionsMiles > 0 ? sectionsMiles : _totalSessionMiles,
@@ -1149,7 +1165,7 @@ class TrackingController {
       // restart cooldown counts from when the car stopped, or the next drive would
       // lose its first minutes.
       lastStopAt = endedAt ?? DateTime.now();
-      DiagLog.add('trip stopped', {'discarded': discarded, 'miles': _lastLoggedStopMiles.toStringAsFixed(3)});
+      DiagLog.add('trip stopped', {'by': reason, 'discarded': discarded, 'miles': _lastLoggedStopMiles.toStringAsFixed(3)});
       // The car is parked here: the next exit fence goes on the trip's own end point
       // (precise GPS), or where the phone is if there is none.
       final parkedAt = await _savedParking();
@@ -2208,4 +2224,38 @@ class TrackingController {
 
   static void _logError(String event, String message) =>
       debugPrint('[ControlMiles ERROR] $event: $message');
+}
+
+/// Why a trip ended, as saved in sessions.end_reason (2026-12-06, owner: the database
+/// must know whether the driver or the phone did it). The hourly clean-up job writes
+/// 'abandoned' itself.
+class TripEndReason {
+  TripEndReason._();
+
+  /// The driver tapped End trip.
+  static const String manual = 'manual';
+
+  /// The phone ended it after the car stood still (TripInactivity).
+  static const String still = 'still';
+
+  /// The app found it open with nothing running and closed it.
+  static const String interrupted = 'interrupted';
+}
+
+/// Why a segment is paused, as saved in session_sections.pause_reason (null while
+/// it runs).
+class TripPauseReason {
+  TripPauseReason._();
+
+  /// The driver tapped Pause.
+  static const String manual = 'manual';
+
+  /// The phone paused it: location services were turned off.
+  static const String gpsOff = 'gps_off';
+
+  /// The phone paused it: the location permission was taken away.
+  static const String locationPermissionOff = 'location_permission_off';
+
+  /// Resume could not start the GPS, so the segment stayed paused.
+  static const String resumeFailed = 'resume_failed';
 }

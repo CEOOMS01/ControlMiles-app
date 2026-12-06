@@ -49,6 +49,8 @@ class CmDriveWakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 result.success(true)
             }
             "isArmed" -> result.success(DriveWakeRegistrar.isArmed(ctx))
+            // The last re-arm after an update or reboot (or a failed hourly one), once.
+            "rearmReport" -> result.success(DriveWakeRegistrar.takeRearmReport(ctx))
             // A trip needs the engine kept alive (the app, or Tracelet with no engine).
             "startEngine" -> {
                 prefs.edit().putString(DriveWakeRegistrar.KEY_WAKE_SOURCE, "app").apply()

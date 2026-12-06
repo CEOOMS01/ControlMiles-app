@@ -73,6 +73,18 @@ class DriveWake {
     }
   }
 
+  /// The last time Android put the wake-ups back by itself after an app update or a
+  /// reboot (or an hourly check that failed): "reason,atMillis,vehicle,fence", once.
+  static Future<String?> rearmReport() async {
+    if (!isSupported) return null;
+    try {
+      return await _channel.invokeMethod<String>('rearmReport');
+    } catch (e) {
+      debugPrint('[DriveWake] rearmReport failed: $e');
+      return null;
+    }
+  }
+
   static Future<WakeInfo> wakeInfo() async {
     try {
       final m = await _channel.invokeMapMethod<String, dynamic>('wakeInfo');
@@ -117,6 +129,7 @@ class TripHost {
     // A trip that was running when the process died carries on here.
     await TrackingController.initializeOrRecover();
     await _reportDeniedWake();
+    await _reportRearm();
     // The service may have started this engine for a drive check.
     try {
       if (await _bg.invokeMethod<bool>('hello') == true) {
@@ -140,6 +153,23 @@ class TripHost {
     } catch (e) {
       debugPrint('[TripHost] could not read the denied wake: $e');
     }
+  }
+
+  /// The wake-ups were put back after an app update or a reboot (or an hourly check
+  /// failed): leave the result in the log, so a report shows whether a trip could
+  /// start by itself afterwards (2026-12-06).
+  static Future<void> _reportRearm() async {
+    final line = await DriveWake.rearmReport();
+    if (line == null) return;
+    final p = line.split(',');
+    if (p.length < 4) return;
+    final atMs = int.tryParse(p[1]);
+    DiagLog.add('wake re-armed', {
+      'after': p[0],
+      if (atMs != null) 'at': DateTime.fromMillisecondsSinceEpoch(atMs).toIso8601String(),
+      'vehicle': p[2],
+      'fence': p[3],
+    });
   }
 
   /// A drive may be starting ("vehicle" or "fence").

@@ -127,7 +127,7 @@ class TripInactivity {
       );
       if (endedAt == null) return;
       DiagLog.add('trip still for ${stillFor.inMinutes} minutes: closing it');
-      if (await TrackingController.stopTracking(endedAt: endedAt)) {
+      if (await TrackingController.stopTracking(endedAt: endedAt, reason: TripEndReason.still)) {
         await NotificationService.instance.showTripAutoClosed();
       }
     } catch (e) {

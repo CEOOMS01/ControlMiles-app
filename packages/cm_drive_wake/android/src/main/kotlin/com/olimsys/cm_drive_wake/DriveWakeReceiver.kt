@@ -15,8 +15,25 @@ class DriveWakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             // Google forgets the subscriptions on reboot and app update.
+            // Keep the process alive (goAsync) until Google Play services confirms both
+            // wake-ups (2026-12-06): returning at once let Android kill the process
+            // before the parking fence was back, and after each Play update no trip
+            // started until the driver opened the app.
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
-                if (DriveWakeRegistrar.isArmed(context)) DriveWakeRegistrar.register(context)
+                if (!DriveWakeRegistrar.isArmed(context)) return
+                val reason = if (intent.action == Intent.ACTION_BOOT_COMPLETED) "reboot" else "update"
+                val pending = goAsync()
+                val app = context.applicationContext
+                Thread {
+                    try {
+                        DriveWakeRegistrar.rearmBlocking(app, reason)
+                        DriveWakeRegistrar.scheduleCheck(app)
+                    } catch (e: Exception) {
+                        Log.w("CmDriveWake", "Re-arm after $reason failed: $e")
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
             }
 
             // Android says the phone is in a vehicle (or left it).

@@ -178,7 +178,9 @@ class GpsWatchdog {
     final sessionId = TrackingController.activeSessionId;
     final sectionId = TrackingController.activeSection?.id;
     final miles = TrackingController.activeSection?.totalMiles ?? 0;
-    final ok = await TrackingController.pauseTracking();
+    final ok = await TrackingController.pauseTracking(
+      reason: why == GpsIssue.gpsOff ? TripPauseReason.gpsOff : TripPauseReason.locationPermissionOff,
+    );
     if (!ok) return; // try again on the next check
     await _persist(true);
     issue.value = why;
