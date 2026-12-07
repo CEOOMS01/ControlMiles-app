@@ -1292,11 +1292,15 @@ class TrackingController {
       var startLat = latitude;
       var startLng = longitude;
       try {
-        final anchor = await _takeTripAnchor(activeSection!.startTime);
+        final taken = await _takeTripAnchor(activeSection!.startTime);
+        final anchor = taken?.$1;
         // Automatic trips start where the car was parked (2026-11-10, see
         // trip_start_point.dart); a trip started by hand starts where the driver is.
+        // After a walk away from the fence the walk's end is the start, not the old
+        // parking spot (2026-12-06).
         final automatic = startedViaAutoDetect || anchor != null;
-        final parking = automatic ? await _lastParking(activeSection!.startTime) : null;
+        final afterWalk = taken?.$2 ?? false;
+        final parking = automatic && !afterWalk ? await _lastParking(activeSection!.startTime) : null;
         final from = TripStartPoint.choose(parking: parking, fence: anchor, lat: latitude, lng: longitude);
         if (from != null) {
           final meters = TripStartPoint.meters(from.$1, from.$2, latitude, longitude);
@@ -1410,7 +1414,7 @@ class TrackingController {
 
   /// The parking spot saved when the phone woke up for this trip (see
   /// AutoTripDetectionService.onWake), once, and only for a trip that just began.
-  static Future<(double, double)?> _takeTripAnchor(DateTime sectionStart) async {
+  static Future<((double, double), bool)?> _takeTripAnchor(DateTime sectionStart) async {
     if (DateTime.now().difference(sectionStart) > const Duration(minutes: 4)) return null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
@@ -1425,7 +1429,8 @@ class TrackingController {
     if (lat == null || lng == null || savedAt == null) return null;
     // Saved for THIS wake-up, a few minutes before the trip got going.
     if (DateTime.now().millisecondsSinceEpoch - savedAt > const Duration(minutes: 6).inMilliseconds) return null;
-    return (lat, lng);
+    // A fourth field "walk": the start is where a walk ended (see WalkBeforeDrive).
+    return ((lat, lng), p.length > 3 && p[3] == 'walk');
   }
 
   // ============================================================

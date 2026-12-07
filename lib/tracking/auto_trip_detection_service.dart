@@ -481,8 +481,12 @@ class AutoTripDetectionService {
     double? lng,
   }) async {
     if (_promptActive) return;
-    if (_verifying && lat != null && lng != null) {
-      _walk.add(lat: lat, lng: lng, speedMps: speedMps, accuracy: accuracy);
+    if (_verifying) {
+      _checkFixes++;
+      if (accuracy <= 100 && speedMps > _checkTopSpeed) _checkTopSpeed = speedMps;
+      if (lat != null && lng != null) {
+        _walk.add(lat: lat, lng: lng, speedMps: speedMps, accuracy: accuracy);
+      }
     }
     if (accuracy > 100 || speedMps < _drivingSpeedMps) {
       _drivingFixes = 0;
@@ -554,6 +558,9 @@ class AutoTripDetectionService {
   /// never is, it was not a drive: the GPS goes back to sleep and the fence moves here.
   bool _verifying = false;
   final WalkBeforeDrive _walk = WalkBeforeDrive();
+  // What the current drive check saw, for the diagnostic when no trip came of it.
+  int _checkFixes = 0;
+  double _checkTopSpeed = 0;
 
   Future<void> _verifyDriving(Duration window) async {
     // Android can repeat the vehicle signal while the phone sits in a parked car: one
@@ -561,6 +568,8 @@ class AutoTripDetectionService {
     if (_verifying) return;
     _verifying = true;
     _walk.reset();
+    _checkFixes = 0;
+    _checkTopSpeed = 0;
     try {
       await _verifyDrivingNow(window);
     } finally {
@@ -596,6 +605,13 @@ class AutoTripDetectionService {
       // No trip came of it: forget this wake-up's parking spot, so a trip the driver
       // starts by hand a minute later never borrows it.
       (await SharedPreferences.getInstance()).remove(_anchorPrefKey);
+      // A late start shows here: no fixes means the GPS never answered; a top speed
+      // under 4.5 m/s means the phone was not in a moving car during the check.
+      DiagLog.add('drive check ended', {
+        'fixes': _checkFixes,
+        'top': _checkTopSpeed.toStringAsFixed(1),
+        'secs': window.inSeconds,
+      });
       await BackgroundGpsService.stopTracking();
       await DriveWake.refreshFence();
     }
@@ -617,7 +633,8 @@ class AutoTripDetectionService {
       final fenceAt = info.at;
       final footAt = info.footAt;
       if (fenceAt == null || footAt == null || !footAt.isAfter(fenceAt)) return;
-      await prefs.setString(_anchorPrefKey, '${end.$1},${end.$2},${DateTime.now().millisecondsSinceEpoch}');
+      // "walk" makes it win over the saved parking spot: the car was not there.
+      await prefs.setString(_anchorPrefKey, '${end.$1},${end.$2},${DateTime.now().millisecondsSinceEpoch},walk');
       DiagLog.add('trip start moved past a walk', {
         'from': raw.split(',').take(2).map((v) => DiagLog.coarse(double.tryParse(v) ?? 0)).join(','),
         'to': '${DiagLog.coarse(end.$1)},${DiagLog.coarse(end.$2)}',

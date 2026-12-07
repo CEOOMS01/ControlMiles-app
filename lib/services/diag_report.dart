@@ -65,6 +65,10 @@ class _Trip {
   double? miles;
   bool discarded = false;
   String startFrom = '';
+  int? startMeters;
+  /// The wake-ups (and drive checks that found no drive) since the previous trip
+  /// ended, so a late start shows when the phone noticed (2026-12-06).
+  final List<String> before = [];
   String? endReason;
   int wakeIgnored = 0;
   final List<_Fix> fixes = [];
@@ -90,10 +94,13 @@ class DiagReport {
   static final _start = RegExp(
     r'^trip started session=(\w+) app=(\S+) auto=(\w+)',
   );
-  static final _stop = RegExp(r'^trip stopped discarded=(\w+) miles=([\d.]+)');
+  // From 1.3.42 the line also says who ended it: "trip stopped by=still discarded=...".
+  static final _stop = RegExp(r'^trip stopped (?:by=(\w+) )?discarded=(\w+) miles=([\d.]+)');
   static final _reject = RegExp(r'^tick rejected why=(.*)$');
   static final _milesAdd = RegExp(r'^miles add=([\d.]+)');
-  static final _startPoint = RegExp(r'^trip start point from=(\w+)');
+  static final _startPoint = RegExp(r'^trip start point from=(\w+)(?: meters=(\d+))?');
+  static final _wake = RegExp(r'^wake source=(\w+)');
+  static final _checkEnded = RegExp(r'^drive check ended (.*)$');
 
   // Lines that carry no news on their own: counted, never listed.
   static const _noisePrefixes = [
@@ -133,6 +140,7 @@ class DiagReport {
     final other = <String, int>{};
     DateTime? first, last;
     _Gap? pendingGap;
+    final sinceLastTrip = <String>[];
 
     for (final rawLine in const LineSplitter().convert(raw)) {
       final m = _line.firstMatch(rawLine);
@@ -151,6 +159,9 @@ class DiagReport {
       final s = _start.firstMatch(msg);
       if (s != null) {
         open = _Trip(s.group(1)!, s.group(2)!, s.group(3) == 'true', t);
+        final keep = sinceLastTrip.length > 6 ? sinceLastTrip.sublist(sinceLastTrip.length - 6) : sinceLastTrip;
+        open.before.addAll(keep);
+        sinceLastTrip.clear();
         trips.add(open);
         pendingGap = null;
         continue;
@@ -159,11 +170,14 @@ class DiagReport {
       if (e != null) {
         if (open != null) {
           open.end = t;
-          open.discarded = e.group(1) == 'true';
-          open.miles = double.tryParse(e.group(2)!);
+          open.discarded = e.group(2) == 'true';
+          open.miles = double.tryParse(e.group(3)!);
+          final by = e.group(1);
+          if (by != null && by != 'still') open.endReason ??= by == 'manual' ? 'stopped by the driver' : by;
         }
         open = null;
         pendingGap = null;
+        sinceLastTrip.clear();
         continue;
       }
       final f = _fix.firstMatch(msg);
@@ -211,6 +225,7 @@ class DiagReport {
       final sp = _startPoint.firstMatch(msg);
       if (sp != null && open != null) {
         open.startFrom = sp.group(1)!;
+        open.startMeters = int.tryParse(sp.group(2) ?? '');
         continue;
       }
       if (msg.startsWith('trip still for') && open != null) {
@@ -219,6 +234,15 @@ class DiagReport {
       }
       if (msg.startsWith('wake ignored') && open != null) {
         open.wakeIgnored++;
+        continue;
+      }
+      final w = _wake.firstMatch(msg);
+      if (w != null && open == null) {
+        sinceLastTrip.add('${_hms(t)} woke by ${w.group(1)}');
+      }
+      final ce = _checkEnded.firstMatch(msg);
+      if (ce != null) {
+        if (open == null) sinceLastTrip.add('${_hms(t)} drive check found no drive (${ce.group(1)})');
         continue;
       }
       if (msg.startsWith('wake ')) {
@@ -295,6 +319,9 @@ class DiagReport {
           '  rejected: ${t.rejects.entries.map((e) => '${e.value} ${e.key}').join(', ')}',
         );
       }
+      if (t.before.isNotEmpty) {
+        b.writeln('  before: ${t.before.join('; ')}');
+      }
       if (t.wakeIgnored > 0) {
         b.writeln('  wake-ups ignored (trip already open): ${t.wakeIgnored}');
       }
@@ -342,7 +369,8 @@ class DiagReport {
     final tags = [
       if (t.discarded) 'DISCARDED',
       t.app + (t.auto ? ' auto' : ' manual'),
-      if (t.startFrom.isNotEmpty) 'start from ${t.startFrom}',
+      if (t.startFrom.isNotEmpty)
+        'start from ${t.startFrom}${t.startMeters == null ? '' : ' ${t.startMeters} m back'}',
       'session ${t.session}',
     ].join(', ');
     return '$span  $miles  $tags';
@@ -392,6 +420,7 @@ class DiagReport {
   static String _date(DateTime t) =>
       '${t.year}-${_two(t.month)}-${_two(t.day)}';
   static String _hm(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
+  static String _hms(DateTime t) => '${_hm(t)}:${_two(t.second)}';
   static String _stamp(DateTime t) => '${_date(t)} ${_hm(t)}';
   static String _dur(int s) => s >= 60 ? '${s ~/ 60} min ${s % 60} s' : '$s s';
   static String _cut(String s) =>
