@@ -55,6 +55,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'background_gps_service.dart';
 import 'drive_wake.dart';
+import 'walk_before_drive.dart';
 import 'tracking_controller.dart';
 import '../logic/app_state.dart';
 import '../logic/plan_grace.dart';
@@ -473,8 +474,16 @@ class AutoTripDetectionService {
   ///  * General: whatever app is open.
   ///  * Apps (Premium "gig"): only when one of the apps the driver marked was
   ///    the last one opened, i.e. they opened it and then moved.
-  Future<void> handleIdleFix({required double speedMps, required double accuracy}) async {
+  Future<void> handleIdleFix({
+    required double speedMps,
+    required double accuracy,
+    double? lat,
+    double? lng,
+  }) async {
     if (_promptActive) return;
+    if (_verifying && lat != null && lng != null) {
+      _walk.add(lat: lat, lng: lng, speedMps: speedMps, accuracy: accuracy);
+    }
     if (accuracy > 100 || speedMps < _drivingSpeedMps) {
       _drivingFixes = 0;
       return;
@@ -544,12 +553,14 @@ class AutoTripDetectionService {
   /// of a vehicle (and, in Apps mode, one of the driver's apps is in front). If it
   /// never is, it was not a drive: the GPS goes back to sleep and the fence moves here.
   bool _verifying = false;
+  final WalkBeforeDrive _walk = WalkBeforeDrive();
 
   Future<void> _verifyDriving(Duration window) async {
     // Android can repeat the vehicle signal while the phone sits in a parked car: one
     // check at a time.
     if (_verifying) return;
     _verifying = true;
+    _walk.reset();
     try {
       await _verifyDrivingNow(window);
     } finally {
@@ -587,6 +598,32 @@ class AutoTripDetectionService {
       (await SharedPreferences.getInstance()).remove(_anchorPrefKey);
       await BackgroundGpsService.stopTracking();
       await DriveWake.refreshFence();
+    }
+  }
+
+  /// The driver walked away from the parking fence and then got into a car while the
+  /// check was listening (2026-12-06): the trip begins where the walk ended, not at
+  /// the fence, so the walk is not counted as driven miles. Only when Android also
+  /// said the phone was on foot after the fence was set (see [WalkBeforeDrive]).
+  Future<void> _startPastWalk() async {
+    if (!_verifying) return;
+    final end = _walk.walkEnd;
+    if (end == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_anchorPrefKey);
+      if (raw == null) return;
+      final info = await DriveWake.wakeInfo();
+      final fenceAt = info.at;
+      final footAt = info.footAt;
+      if (fenceAt == null || footAt == null || !footAt.isAfter(fenceAt)) return;
+      await prefs.setString(_anchorPrefKey, '${end.$1},${end.$2},${DateTime.now().millisecondsSinceEpoch}');
+      DiagLog.add('trip start moved past a walk', {
+        'from': raw.split(',').take(2).map((v) => DiagLog.coarse(double.tryParse(v) ?? 0)).join(','),
+        'to': '${DiagLog.coarse(end.$1)},${DiagLog.coarse(end.$2)}',
+      });
+    } catch (e) {
+      debugPrint('[AutoTrip] could not move the start past a walk: $e');
     }
   }
 
@@ -697,6 +734,7 @@ class AutoTripDetectionService {
   Future<void> _autoStartTrip(String gigAppId) async {
     if (_promptActive) return;
     _promptActive = true;
+    await _startPastWalk();
     _promptStuckTimer?.cancel();
     _promptStuckTimer = Timer(_promptStuckTimeout, () {
       _promptActive = false;

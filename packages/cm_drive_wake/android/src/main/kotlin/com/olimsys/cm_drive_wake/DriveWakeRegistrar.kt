@@ -41,6 +41,9 @@ object DriveWakeRegistrar {
     const val KEY_FENCE_LNG = "fence_lng"
     const val KEY_FENCE_AT = "fence_at"
     const val KEY_WAKE_SOURCE = "wake_source"
+    /** Wall-clock ms of the last walking or running event Android reported. A trip that
+     *  starts after a walk away from the fence begins where the walk ended (2026-12-06). */
+    const val KEY_FOOT_AT = "foot_at"
     /** Last re-arm worth reporting (after an update or reboot, or one that failed):
      *  "reason,atMillis,vehicle,fence". The app reads it into its diagnostics. */
     const val KEY_REARM_REPORT = "rearm_report"
@@ -105,15 +108,19 @@ object DriveWakeRegistrar {
         scheduleCheck(ctx)
     }
 
+    // In a vehicle wakes the app; walking and running only say the phone was on foot
+    // (2026-12-06), so a walk away from the fence is never counted as driven miles.
     private fun transitionRequest(): ActivityTransitionRequest = ActivityTransitionRequest(
-        listOf(
-            ActivityTransition.ACTIVITY_TRANSITION_ENTER,
-            ActivityTransition.ACTIVITY_TRANSITION_EXIT,
-        ).map {
-            ActivityTransition.Builder()
-                .setActivityType(DetectedActivity.IN_VEHICLE)
-                .setActivityTransition(it)
-                .build()
+        listOf(DetectedActivity.IN_VEHICLE, DetectedActivity.WALKING, DetectedActivity.RUNNING).flatMap { type ->
+            listOf(
+                ActivityTransition.ACTIVITY_TRANSITION_ENTER,
+                ActivityTransition.ACTIVITY_TRANSITION_EXIT,
+            ).map {
+                ActivityTransition.Builder()
+                    .setActivityType(type)
+                    .setActivityTransition(it)
+                    .build()
+            }
         }
     )
 

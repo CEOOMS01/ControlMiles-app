@@ -72,6 +72,7 @@ class CmDriveWakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         "lat" to a?.get(0),
                         "lng" to a?.get(1),
                         "atMs" to a?.get(2)?.toLong(),
+                        "footAtMs" to prefs.getLong(DriveWakeRegistrar.KEY_FOOT_AT, 0L),
                     )
                 )
             }

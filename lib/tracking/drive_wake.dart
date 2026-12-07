@@ -30,7 +30,9 @@ class WakeInfo {
   final double? lat;
   final double? lng;
   final DateTime? at;
-  const WakeInfo({required this.source, this.lat, this.lng, this.at});
+  /// The last time Android said the phone was walking or running (2026-12-06).
+  final DateTime? footAt;
+  const WakeInfo({required this.source, this.lat, this.lng, this.at, this.footAt});
 
   bool get hasAnchor => lat != null && lng != null;
 }
@@ -89,11 +91,13 @@ class DriveWake {
     try {
       final m = await _channel.invokeMapMethod<String, dynamic>('wakeInfo');
       final atMs = (m?['atMs'] as num?)?.toInt();
+      final footMs = (m?['footAtMs'] as num?)?.toInt();
       return WakeInfo(
         source: (m?['source'] as String?) ?? 'vehicle',
         lat: (m?['lat'] as num?)?.toDouble(),
         lng: (m?['lng'] as num?)?.toDouble(),
         at: atMs == null || atMs == 0 ? null : DateTime.fromMillisecondsSinceEpoch(atMs),
+        footAt: footMs == null || footMs == 0 ? null : DateTime.fromMillisecondsSinceEpoch(footMs),
       );
     } catch (e) {
       debugPrint('[DriveWake] wakeInfo failed: $e');

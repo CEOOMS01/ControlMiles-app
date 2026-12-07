@@ -90,10 +90,15 @@ class TraceletEngine {
   /// trip another engine started is picked up before anything tries to start one.
   /// No trip: driving can start one (General: any drive; Apps: a selected gig app).
   /// A trip: Apps mode follows the driver to another selected gig app.
-  static Future<void> _afterFix(double speedMps, double accuracy, bool isMock) async {
+  static Future<void> _afterFix(double speedMps, double accuracy, bool isMock, double lat, double lng) async {
     if (isMock) return;
     if (TrackingController.currentState == TrackingState.idle) {
-      await AutoTripDetectionService.instance.handleIdleFix(speedMps: speedMps, accuracy: accuracy);
+      await AutoTripDetectionService.instance.handleIdleFix(
+        speedMps: speedMps,
+        accuracy: accuracy,
+        lat: lat,
+        lng: lng,
+      );
     } else {
       await AutoTripDetectionService.instance.handleRunningFix();
     }
@@ -210,7 +215,7 @@ class TraceletEngine {
           timestamp: DateTime.parse(location.timestamp),
           isMock: isMock,
         );
-        await _afterFix(safeSpeed, coords.accuracy, isMock);
+        await _afterFix(safeSpeed, coords.accuracy, isMock, coords.latitude, coords.longitude);
       });
 
       // Mismo rol que en BgGeolocationEngine: solo re-arma el servicio al

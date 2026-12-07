@@ -3,6 +3,7 @@ package com.olimsys.cm_drive_wake
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.ActivityTransition
@@ -41,6 +42,18 @@ class DriveWakeReceiver : BroadcastReceiver() {
                 if (!ActivityTransitionResult.hasResult(intent)) return
                 val result = ActivityTransitionResult.extractResult(intent) ?: return
                 if (!DriveWakeRegistrar.isArmed(context)) return
+                // On foot: remember when (the event's own time, not when it arrived).
+                val foot = result.transitionEvents.filter {
+                    it.activityType == DetectedActivity.WALKING || it.activityType == DetectedActivity.RUNNING
+                }.maxOfOrNull { it.elapsedRealTimeNanos }
+                if (foot != null) {
+                    val atMs = System.currentTimeMillis() -
+                        (SystemClock.elapsedRealtimeNanos() - foot) / 1_000_000
+                    val prefs = context.getSharedPreferences(DriveWakeRegistrar.PREFS, Context.MODE_PRIVATE)
+                    if (atMs > prefs.getLong(DriveWakeRegistrar.KEY_FOOT_AT, 0L)) {
+                        prefs.edit().putLong(DriveWakeRegistrar.KEY_FOOT_AT, atMs).apply()
+                    }
+                }
                 val entered = result.transitionEvents.any {
                     it.activityType == DetectedActivity.IN_VEHICLE &&
                         it.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER

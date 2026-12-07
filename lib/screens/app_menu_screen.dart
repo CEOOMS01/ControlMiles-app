@@ -186,6 +186,24 @@ class _AppMenuScreenState extends State<AppMenuScreen> {
                 ),
 
                 Divider(indent: 20, endIndent: 20, height: 20, color: dividerColor),
+                // Dark or day mode right in the menu, above Log out (owner, 2026-12-06);
+                // the same setting as in Preferences.
+                ListTile(
+                  leading: Icon(
+                    appState.isDarkMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 24,
+                  ),
+                  title: Text(
+                    appState.tr('dark_mode'),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: textColor),
+                  ),
+                  trailing: Switch(
+                    value: appState.isDarkMode,
+                    onChanged: (v) => appState.setDarkMode(v),
+                  ),
+                  onTap: () => appState.toggleDarkMode(),
+                ),
                 ListTile(
                   leading: const Icon(Icons.logout_rounded, color: Colors.red),
                   title: Text(
