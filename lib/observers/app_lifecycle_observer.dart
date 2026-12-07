@@ -7,6 +7,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import '../tracking/tracking_controller.dart';
 import '../services/local_storage_service.dart';
 import '../services/audit_service.dart';
+import '../data/irs_rates.dart';
 
 class AppLifecycleObserver with WidgetsBindingObserver {
   static final AppLifecycleObserver _instance = AppLifecycleObserver._internal();
@@ -69,6 +70,9 @@ class AppLifecycleObserver with WidgetsBindingObserver {
               '[AppLifecycle] ${buffer.length} offline entries pending - still no connection, keeping buffer');
         }
       }
+
+      // A new IRS rate published while the app stayed open (see data/irs_rates.dart).
+      await IrsRates.refreshIfStale();
 
       debugPrint('[AppLifecycle] App resumed - state restored');
     } catch (e) {

@@ -17,6 +17,7 @@ import 'services/supabase_bootstrap.dart';
 import 'services/diag_log.dart';
 import 'services/cgc_monitor_service.dart';
 import 'services/update_guard.dart';
+import 'data/irs_rates.dart';
 
 // Rutas, Estado e Internacionalización
 import 'routes/app_routes.dart';
@@ -144,6 +145,9 @@ Future<void> main() async {
   // Is this the first start of a newer build? (see services/update_guard.dart) Read
   // before any screen decides where to go; it is one small preferences read.
   await UpdateGuard.noteLaunch();
+  // The IRS rates saved on the phone at the last server read (data/irs_rates.dart), so
+  // the first screen already prices trips with them. One small preferences read.
+  await IrsRates.loadCached();
 
   startupMark('before runApp');
   // Inyectar el Estado Global
@@ -199,6 +203,11 @@ Future<void> _startBackgroundServices() async {
   } catch (e) {
     debugPrint('[Main] Warning: date formats failed: $e');
   }
+
+  // A new IRS rate (a row in irs_mileage_rates) reaches the phone here, with no new build.
+  unawaited(IrsRates.refresh().then((changed) {
+    if (changed) unawaited(DiagLog.add('irs rates updated', {'periods': IrsRates.periods.length}));
+  }));
 
   // Inicializar Background GPS Service
   try {

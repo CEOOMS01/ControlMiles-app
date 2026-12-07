@@ -377,7 +377,7 @@ class ReportService {
           pw.SizedBox(height: 6),
           _reportTotals(totalMiles, totalDollars, isActual),
           pw.SizedBox(height: 14),
-          _notes(isActual),
+          _notes(isActual, dateRange),
         ],
       ),
     );
@@ -826,16 +826,32 @@ class ReportService {
     );
   }
 
-  static pw.Widget _notes(bool isActual) {
+  /// The IRS periods a report range touches, for the notes: "from Jan 1, 2026: business
+  /// $0.725/mile, medical and moving $0.205, charity $0.14; from Jul 1, 2026: ...".
+  static String _ratesUsed(DateTimeRange r) {
+    final first = IrsRates.periodFor(r.start).from;
+    final last = IrsRates.periodFor(r.end).from;
+    final used = IrsRates.periods.where((p) => !p.from.isBefore(first) && !p.from.isAfter(last));
+    final text = used
+        .map((p) => 'from ${DateFormat('MMM d, y').format(p.from)}: business '
+            '${formatRateDollars(p.businessCents)}/mile, medical and moving '
+            '${formatRateDollars(p.medicalMovingCents)}, charity ${formatRateDollars(p.charitableCents)}')
+        .join('; ');
+    final pending = IrsRates.isPublishedFor(r.end)
+        ? ''
+        : ' The IRS had not published its ${r.end.year} rate when this report was made, so '
+            '${r.end.year} trips use the last known rate.';
+    return '($text; personal, work and education trips add nothing), each trip priced at the rate '
+        'in effect on its own date.$pending ';
+  }
+
+  static pw.Widget _notes(bool isActual, DateTimeRange range) {
     final text = isActual
         ? 'Method: Actual Expenses. Under the actual-expense method the deduction is your vehicle costs '
             '(gas, repairs, insurance, depreciation...) times the business-use share of your miles; the business '
             'miles above are the evidence for that share. No dollar estimate is shown for this method. '
-        : 'Method: Standard Mileage Rate. Values are estimated with the IRS 2026 standard mileage rates '
-            '(\$${(kIrsMileageRateCentsPerMile2026H1 / 100).toStringAsFixed(3)}/mile Jan 1-Jun 30, '
-            '\$${(kIrsMileageRateCentsPerMile2026H2 / 100).toStringAsFixed(2)}/mile Jul 1-Dec 31; medical and moving '
-            '20.5/23.5 cents, charity 14 cents; personal, work and education trips add nothing), each trip priced at '
-            'the rate in effect on its own date. ';
+        : 'Method: Standard Mileage Rate. Values are estimated with the IRS standard mileage rates '
+            '${_ratesUsed(range)}';
     // A Container (not a bare Column) cannot be split across pages: the notes stay together.
     return pw.Container(
       child: pw.Column(

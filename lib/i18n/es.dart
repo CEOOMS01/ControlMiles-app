@@ -234,7 +234,7 @@ const Map<String, String> esTexts = {
   // detrás de un tap, nunca en el badge en sí.
   'year_miles_deduction_estimate': 'Deducción est.',
   'irs_estimate_title': 'Sobre este estimado',
-  'irs_estimate_disclaimer': 'Estimado según las tarifas estándar de millaje del IRS 2026 (\$0.725/milla del 1 de enero al 30 de junio, \$0.76/milla del 1 de julio al 31 de diciembre — cada viaje se calcula con la tarifa vigente en su propia fecha). ControlMiles no está afiliado ni respaldado por el IRS ni ninguna entidad oficial. Es solo una referencia informativa, no una deducción garantizada — consulta a un profesional de impuestos.',
+  'irs_estimate_disclaimer': 'Estimado con la tarifa estándar por milla del IRS vigente el día de cada viaje (ver Ajustes > Tarifas). ControlMiles no está afiliado ni respaldado por el IRS ni ninguna entidad oficial. Es solo una referencia informativa, no una deducción garantizada — consulta a un profesional de impuestos.',
 
   // ============================================================
   // TRIP PURPOSES & IRS
@@ -794,6 +794,7 @@ const Map<String, String> esTexts = {
   'update_now': 'Actualizar',
   'update_later': 'Luego',
   'rates_note':'Cada viaje usa la tarifa vigente el día que lo manejaste. Los viajes de apps de reparto cuentan como Negocio. Mudanza aplica solo a ciertos militares. Son estimados, no asesoría fiscal.',
+  'rates_pending_year': 'El IRS aún no publica su tarifa de {year}. Mientras tanto, los viajes de {year} usan la última tarifa conocida, y la app se actualiza sola cuando salga la nueva.',
   'work_type_value_gig': 'Las apps que elegí',
   'work_type_value_general': 'Viajes generales',
   'work_type_value_all': 'Todos los botones',

@@ -234,7 +234,7 @@ const Map<String, String> enTexts = {
   // detrás de un tap, nunca en el badge en sí.
   'year_miles_deduction_estimate': 'Est. deduction',
   'irs_estimate_title': 'About this estimate',
-  'irs_estimate_disclaimer': 'Estimated using the IRS 2026 standard mileage rates (\$0.725/mile Jan 1-Jun 30, \$0.76/mile Jul 1-Dec 31 — each trip priced at the rate in effect on its own date). ControlMiles is not affiliated with or endorsed by the IRS or any official agency. This is an informational estimate only, not a guaranteed deduction — consult a tax professional.',
+  'irs_estimate_disclaimer': 'Estimated using the IRS standard mileage rate in effect on the day of each trip (see Settings > Rates). ControlMiles is not affiliated with or endorsed by the IRS or any official agency. This is an informational estimate only, not a guaranteed deduction — consult a tax professional.',
 
   // ============================================================
   // TRIP PURPOSES & IRS.
@@ -810,6 +810,7 @@ const Map<String, String> enTexts = {
   'update_now': 'Update',
   'update_later': 'Later',
   'rates_note':'Each trip uses the rate in effect on the day you drove it. Gig-app trips count as Business. Moving applies to certain military members only. Estimates only, not tax advice.',
+  'rates_pending_year': 'The IRS has not published its {year} rate yet. Until it does, {year} trips use the last known rate, and the app updates by itself when the new rate is out.',
   'work_type_value_gig': 'Apps I picked',
   'work_type_value_general': 'General trips',
   'work_type_value_all': 'All buttons',
