@@ -78,8 +78,8 @@ class _MyWorkScreenState extends State<MyWorkScreen> {
         }),
         const WorkTypeScreen(dismissible: true),
       ),
-      // The days and hours the phone may start trips by itself. Basic does not.
-      if (s.premiumEntitled && s.workMode == 'general')
+      // The days and hours the phone may start trips by itself (Basic and Premium).
+      if (s.hasPlan && s.workMode == 'general')
         row(Icons.schedule_rounded, s.tr('auto_schedule_title'), autoScheduleSummary(s, context), const AutoScheduleScreen()),
       if (s.premiumEntitled && s.workMode != 'gig') ...[
         TourTarget(

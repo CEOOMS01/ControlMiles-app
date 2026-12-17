@@ -3,10 +3,10 @@
 //
 // Personal plans, billed natively through Google Play (user decision
 // 2026-09-29: no Stripe in the app; fleet plans stay on Stripe on
-// controlmiles.com). One plan since 2026-11-13, sold monthly ($9.99) or yearly
+// controlmiles.com). Two plans since 2026-12-15: Basic (monthly only,
+// controlmiles_basic_monthly) and Premium, sold monthly or yearly
 // (Play subscription controlmiles_premium_monthly with a yearly base plan, or
-// controlmiles_premium_annual; the 15-day free trial is a Play Console offer). Basic is no
-// longer sold. Prices shown are Google Play's own, in the buyer's currency. This
+// controlmiles_premium_annual). Basic only shows while Play offers it. Prices shown are Google Play's own, in the buyer's currency. This
 // screen never grants anything: PlayBillingService sends each purchase to
 // verify-play-purchase, which checks it with Google before turning the plan on.
 
@@ -24,8 +24,8 @@ import 'legal_document_screen.dart';
 class SubscriptionScreen extends StatefulWidget {
   const SubscriptionScreen({super.key, this.previewPrices});
 
-  /// Test/preview only: prices to show without Google Play (monthly, yearly, saving %).
-  final ({String monthly, String annual, int? savings})? previewPrices;
+  /// Test/preview only: prices to show without Google Play (Basic, monthly, yearly, saving %).
+  final ({String basic, String monthly, String annual, int? savings})? previewPrices;
 
   @override
   State<SubscriptionScreen> createState() => _SubscriptionScreenState();
@@ -33,13 +33,14 @@ class SubscriptionScreen extends StatefulWidget {
 
 class _SubscriptionScreenState extends State<SubscriptionScreen> {
   final _billing = PlayBillingService.instance;
+  ProductDetails? _basic;
   ProductDetails? _monthly;
   ProductDetails? _annual;
   // Yearly is what the card opens on when Play offers it (the cheaper way to pay).
   bool _chooseAnnual = true;
   bool _storeAvailable = true;
   bool _loadingProducts = true;
-  // 'plan' while Google Play's sheet is open, 'restore' while restoring.
+  // 'plan' or 'basic' while Google Play's sheet is open, 'restore' while restoring.
   String? _loadingTier;
 
   @override
@@ -61,10 +62,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       // upgrade (replacement), never a second subscription.
       await _billing.refreshOwned();
       final available = await _billing.isAvailable();
-      final options = available ? await _billing.loadPlanOptions() : (monthly: null, annual: null);
+      final options = available ? await _billing.loadPlanOptions() : (basic: null, monthly: null, annual: null);
       if (!mounted) return;
       setState(() {
         _storeAvailable = available;
+        _basic = options.basic;
         _monthly = options.monthly;
         _annual = options.annual;
         _chooseAnnual = options.annual != null;
@@ -96,17 +98,17 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
   }
 
-  Future<void> _upgrade(AppState appState) async {
-    final product = _chooseAnnual ? _annual : _monthly;
+  Future<void> _upgrade(AppState appState, {bool basic = false}) async {
+    final product = basic ? _basic : (_chooseAnnual ? _annual : _monthly);
     if (product == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(appState.tr('subscriptions_not_configured'))),
       );
       return;
     }
-    setState(() => _loadingTier = 'plan');
+    setState(() => _loadingTier = basic ? 'basic' : 'plan');
     try {
-      await _billing.buy(product, changePeriod: widget.previewPrices == null && context.read<AppState>().hasPaidPremium);
+      await _billing.buy(product, changePeriod: !basic && widget.previewPrices == null && context.read<AppState>().hasPaidPremium);
     } catch (e) {
       debugPrint('[Subscription] purchase launch failed: $e');
       if (!mounted) return;
@@ -209,7 +211,149 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     );
   }
 
-  /// The one plan. Monthly and yearly are two ways to pay for it: the choice only
+  bool _ownsBasic(AppState appState) =>
+      appState.isBasicPlan || (_billing.ownsBasic && !appState.hasPaidPremium);
+
+  /// Basic: one monthly price. Hidden while Play does not offer it, unless it is the
+  /// driver's own plan.
+  Widget _buildBasicCard(AppState appState, {required bool isDark}) {
+    final isCurrent = _ownsBasic(appState);
+    final price = widget.previewPrices?.basic ?? (_basic == null ? '' : '${_billing.recurringPrice(_basic!)}/mo');
+    final downgrade = appState.hasPaidPremium;
+    final isLoading = _loadingTier == 'basic';
+    return _planBox(
+      isDark: isDark,
+      isCurrent: isCurrent,
+      children: [
+        _planHeader(
+          appState,
+          isDark: isDark,
+          icon: Icons.directions_car_filled_rounded,
+          titleKey: 'basic_plan',
+          price: price,
+          isCurrent: isCurrent,
+        ),
+        const SizedBox(height: 14),
+        ..._features(appState, isDark, const [
+          'plan_feat_auto',
+          'plan_feat_history',
+          'plan_feat_reports',
+          'plan_feat_one_vehicle',
+        ]),
+        if (!isCurrent) ...[
+          const SizedBox(height: 14),
+          if (downgrade)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                appState.tr('plan_change_at_renewal'),
+                style: TextStyle(fontSize: 12.5, color: isDark ? Colors.white60 : const Color(0xFF6B6250)),
+              ),
+            ),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: (_loadingTier != null || _loadingProducts || !_storeAvailable)
+                  ? null
+                  : () => _upgrade(appState, basic: true),
+              child: isLoading ? _spinner() : Text(appState.tr(downgrade ? 'change_to_basic' : 'choose_basic')),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _spinner([Color? color]) =>
+      SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: color));
+
+  List<Widget> _features(AppState appState, bool isDark, List<String> keys) => [
+        for (final key in keys)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 7),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.check_rounded, size: 18, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    appState.tr(key),
+                    style: TextStyle(fontSize: 14, height: 1.3, color: isDark ? Colors.white70 : const Color(0xFF4A4335)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ];
+
+  Widget _planBox({required bool isDark, required bool isCurrent, required List<Widget> children}) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1C1812) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: isCurrent ? Border.all(color: Theme.of(context).colorScheme.primary, width: 1.5) : null,
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+      );
+
+  Widget _planHeader(
+    AppState appState, {
+    required bool isDark,
+    required IconData icon,
+    required String titleKey,
+    required String price,
+    required bool isCurrent,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Row(
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: primary.withValues(alpha: 0.12)),
+          child: Icon(icon, color: primary, size: 26),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            appState.tr(titleKey),
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 19,
+              color: isDark ? Colors.white : const Color(0xFF2E281F),
+            ),
+          ),
+        ),
+        // The current plan shows no single price: the app cannot tell from Play whether this
+        // account pays monthly or yearly, and the yearly price was shown for both (2026-11-17).
+        if (isCurrent)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.green.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.verified_rounded, color: Colors.green, size: 16),
+                const SizedBox(width: 4),
+                Text(
+                  appState.tr('current_plan'),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: Colors.green),
+                ),
+              ],
+            ),
+          )
+        else
+          Text(price, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: primary)),
+      ],
+    );
+  }
+
+  /// Premium. Monthly and yearly are two ways to pay for it: the choice only
   /// appears when Play offers both.
   /// [otherStore]: the plan is paid in another store (Google Play on an iPhone, the
   /// App Store on Android, or the website): no buy button here, so nobody pays twice.
@@ -222,82 +366,26 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         : PlayBillingService.savingsPercent(_monthly, _annual);
     final priceLabel = annualSelected ? _annualLabel() : _monthlyLabel();
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1C1812) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: isCurrent
-            ? Border.all(color: Theme.of(context).colorScheme.primary, width: 1.5)
-            : null,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
-                ),
-                child: Icon(Icons.workspace_premium_rounded, color: Theme.of(context).colorScheme.primary, size: 26),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  appState.tr('premium_plan'),
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 19,
-                    color: isDark ? Colors.white : const Color(0xFF2E281F),
-                  ),
-                ),
-              ),
-              // The current plan shows no single price: the app cannot tell from Play whether this
-              // account pays monthly or yearly, and the yearly price was shown for both (2026-11-17).
-              if (isCurrent)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.green.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.verified_rounded, color: Colors.green, size: 16),
-                      const SizedBox(width: 4),
-                      Text(
-                        appState.tr('current_plan'),
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: Colors.green),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                Text(
-                  priceLabel,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 17,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-            ],
+    return _planBox(
+      isDark: isDark,
+      isCurrent: isCurrent,
+      children: [
+          _planHeader(
+            appState,
+            isDark: isDark,
+            icon: Icons.workspace_premium_rounded,
+            titleKey: 'premium_plan',
+            price: priceLabel,
+            isCurrent: isCurrent,
           ),
           const SizedBox(height: 14),
-          Text(
-            appState.tr('premium_plan_description'),
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.4,
-              color: isDark ? Colors.white70 : const Color(0xFF6B6250),
-            ),
-          ),
+          ..._features(appState, isDark, const [
+            'plan_feat_all_basic',
+            'plan_feat_tolls',
+            'plan_feat_five_vehicles',
+            'plan_feat_regular',
+            'plan_feat_odometer',
+          ]),
           const SizedBox(height: 18),
           if (otherStore)
             Text(
@@ -333,19 +421,14 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             SizedBox(
               width: double.infinity,
               child: FilledButton(
-                onPressed: (isLoading || _loadingProducts || !_storeAvailable) ? null : () => _upgrade(appState),
+                onPressed: (_loadingTier != null || _loadingProducts || !_storeAvailable) ? null : () => _upgrade(appState),
                 child: isLoading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                      )
-                    : Text(appState.tr(isCurrent ? 'change_billing_period' : 'upgrade_plan')),
+                    ? _spinner(Colors.white)
+                    : Text(appState.tr(isCurrent ? 'change_billing_period' : 'choose_premium')),
               ),
             ),
           ],
-        ],
-      ),
+      ],
     );
   }
 
@@ -406,6 +489,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             ),
           ],
           _buildPlanCard(appState, isDark: isDark, isCurrent: paidPremium, otherStore: otherStore),
+          if (!otherStore && (widget.previewPrices != null || _basic != null || _ownsBasic(appState))) ...[
+            const SizedBox(height: 14),
+            _buildBasicCard(appState, isDark: isDark),
+          ],
           if (!_loadingProducts && !_storeAvailable) ...[
             const SizedBox(height: 16),
             Text(

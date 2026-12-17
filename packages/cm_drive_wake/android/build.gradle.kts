@@ -46,4 +46,7 @@ dependencies {
     // Activity Recognition transitions. Same floor Tracelet requires (21.4.0).
     implementation("com.google.android.gms:play-services-location:21.4.0")
     implementation("androidx.core:core:1.13.1")
+    // Hourly check that puts the wake-ups back (DriveWakeCheckWorker); already in the
+    // app through Tracelet, declared here because this plugin uses it directly.
+    implementation("androidx.work:work-runtime:2.10.5")
 }

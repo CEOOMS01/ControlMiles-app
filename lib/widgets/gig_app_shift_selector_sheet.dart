@@ -149,7 +149,7 @@ class _GigAppShiftSelectorSheetState
                       backgroundColor: app.color,
                       child: Icon(app.icon, color: Colors.white, size: 18),
                     ),
-                    title: Text(app.name),
+                    title: Text(app.shortName),
                   );
                 },
               ),

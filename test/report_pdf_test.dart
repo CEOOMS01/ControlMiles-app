@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:controlmiles/models/session_section.dart';
 import 'package:controlmiles/models/tracking_session.dart';
+import 'package:controlmiles/models/trip_toll.dart';
 import 'package:controlmiles/models/vehicle.dart';
 import 'package:controlmiles/services/report_service.dart';
 import 'package:flutter/material.dart' show DateTimeRange;
@@ -74,6 +75,19 @@ void main() {
         userDisplayId: 'cm-u1234',
         vehiclesUsed: vehicles,
         firstOdometerByVehicle: {'v1': (value: 206637, at: DateTime(2026, 9, 1))},
+        tolls: [
+          for (var i = 0; i < n; i += 3)
+            TripToll(
+              id: 't$i',
+              sessionId: 's$i',
+              sectionId: 'c$i',
+              amount: 1.75 + i,
+              paidOn: DateTime(2026, 9, 1 + i % 28),
+              place: i.isEven ? 'Fort McHenry Tunnel' : null,
+              reimbursed: i == 6,
+              receiptPath: i % 2 == 0 ? 'u/t$i.jpg' : null,
+            ),
+        ],
       );
       expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
       final dir = Platform.environment['REPORT_SHOT_DIR'];

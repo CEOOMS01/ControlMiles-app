@@ -43,6 +43,7 @@ class AppRoutes {
   // ============================================================
   static const String history = '/history';
   static const String reports = '/reports';
+  static const String tolls = '/tolls';
   static const String tripHistory = '/trip-history';
   static const String auditLogs = '/audit-logs';
 

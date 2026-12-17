@@ -35,7 +35,7 @@ import '../logic/app_state.dart';
 /// Tour ids. Bump the suffix to show a tour again after a big redesign.
 class TourIds {
   static const welcome = 'gig_welcome_v1';
-  static const dashboard = 'gig_dashboard_v2'; // v2: the three-button dashboard
+  static const dashboard = 'gig_dashboard_v3'; // v3: the ring per app
   static const reports = 'gig_reports_v1';
   static const history = 'gig_history_v1';
   static const settings = 'gig_settings_v1';
@@ -43,7 +43,7 @@ class TourIds {
   static const firstTrip = 'gig_first_trip_v1';
   // 2026-11-09: Basic gets its own dashboard and menu tours (no automatic trips, no
   // regular trips); upgrading to Premium shows the Premium ones once.
-  static const dashboardBasic = 'gig_dashboard_basic_v1';
+  static const dashboardBasic = 'gig_dashboard_basic_v2';
   static const menu = 'gig_menu_v1';
   static const menuBasic = 'gig_menu_basic_v1';
   static const myWork = 'gig_my_work_v1';
@@ -388,8 +388,8 @@ class _WelcomeSheet extends StatelessWidget {
 /// language ({start} / {end}), so the tip says what the button says.
 String tourText(AppState appState, String key) => appState
     .tr(key)
-    .replaceAll('{start}', appState.tr('start').toUpperCase())
-    .replaceAll('{end}', appState.tr('end').toUpperCase());
+    .replaceAll('{start}', appState.tr('dash_start'))
+    .replaceAll('{end}', appState.tr('dash_end'));
 
 /// "?" for an app bar: replays that screen's tips.
 class TourHelpButton extends StatelessWidget {

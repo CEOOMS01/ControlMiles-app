@@ -66,6 +66,14 @@ class TrackingActionButton extends StatefulWidget {
   // right -- instead of the big round buttons. Same handlers either way.
   final bool compact;
 
+  // Home screen (2026-12-15): only the buttons, full width -- Start while waiting,
+  // Pause (or Resume) and End during a trip. Same handlers.
+  final bool buttonsOnly;
+
+  // Start was pressed with no app picked: lets the screen open its picker instead of
+  // the "select an activity" notice.
+  final VoidCallback? onNeedsApp;
+
   const TrackingActionButton({
     super.key,
     required this.selectedGigApp,
@@ -78,7 +86,13 @@ class TrackingActionButton extends StatefulWidget {
     this.startShiftBlock,
     this.onShiftBlockStartFailed,
     this.compact = false,
+    this.buttonsOnly = false,
+    this.onNeedsApp,
   });
+
+  /// Closes the trip in tests, which have no server.
+  @visibleForTesting
+  static Future<bool> Function()? stopForTest;
 
   @override
   State<TrackingActionButton> createState() => _TrackingActionButtonState();
@@ -105,9 +119,12 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
 
   bool _pressing = false;
 
+  // Closing a trip takes a few seconds; the buttons wait, and show it.
+  bool _ending = false;
+
   Future<void> _handlePress(AppState appState) async {
     // A second tap while the first is still working is ignored.
-    if (_pressing) return;
+    if (_pressing || _ending) return;
     _pressing = true;
     try {
       await _handlePressImpl(appState);
@@ -123,6 +140,10 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
     final gigApp = widget.selectedGigApp ?? TrackingController.currentGigApp;
 
     if (gigApp == null || gigApp.isEmpty) {
+      if (widget.onNeedsApp != null) {
+        widget.onNeedsApp!();
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -192,7 +213,7 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
           // corriendo (el pulso también, honestamente).
           final pausedOk = await TrackingController.pauseTracking();
           if (pausedOk) {
-            _pulseController.stop();
+            if (mounted) _pulseController.stop();
           } else if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -253,7 +274,15 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
   }
 
   Future<void> _handleEndTrip(AppState appState) async {
-    if (TrackingController.activeSessionId == null) return;
+    if (_ending || TrackingController.activeSessionId == null) return;
+
+    // The screen can rebuild without this button while the trip closes (it did, and the
+    // "too short" notice and the purpose question were lost, 2026-12-15): what comes after
+    // is said through the page, not through this widget.
+    final messenger = ScaffoldMessenger.of(context);
+    final page = Navigator.of(context).context;
+    final onTripEnded = widget.onTripEnded;
+    setState(() => _ending = true);
 
     // BUG FIX (pedido explícito, alerta de hallazgos relacionados): antes
     // el pulso se reseteaba y Dashboard recargaba Recent Trips sin
@@ -261,25 +290,31 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
     // update final a `sessions` fallaba, la sesión se quedaba abierta en
     // DB para siempre mientras la UI ya decía "viaje terminado". Ahora
     // solo se resetea/recarga si stopTracking() confirmó el cierre real.
-    final stoppedOk = await TrackingController.stopTracking(askPurposeInApp: true);
+    final bool stoppedOk;
+    try {
+      stoppedOk = await (TrackingActionButton.stopForTest?.call() ??
+          TrackingController.stopTracking(askPurposeInApp: true));
+    } finally {
+      _ending = false;
+    }
 
     if (!stoppedOk) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+      if (messenger.mounted) {
+        messenger.showSnackBar(
           SnackBar(
             content: Text(appState.tr('end_trip_failed')),
             backgroundColor: Colors.red,
           ),
         );
-        setState(() {});
       }
+      if (mounted) setState(() {});
       return;
     }
 
-    _pulseController.reset();
+    if (mounted) _pulseController.reset();
 
-    if (TrackingController.lastStopDiscarded && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+    if (TrackingController.lastStopDiscarded && messenger.mounted) {
+      messenger.showSnackBar(
         SnackBar(
           content: Text(appState.tr(
             TrackingController.lastStopDiscardedWasGig
@@ -299,8 +334,8 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
     // General mode: ask what the trip was for right away (with Edit address and
     // Categorize later). A trip left uncategorized is finished from History.
     final generalSectionId = TrackingController.lastClosedGeneralSectionId;
-    if (generalSectionId != null && mounted) {
-      await PurposePrompt.askNow(context, generalSectionId);
+    if (generalSectionId != null && page.mounted) {
+      await PurposePrompt.askNow(page, generalSectionId);
     }
 
     // 2026-10-29 (pedido explícito): ya no se fuerza foto de cierre al terminar un
@@ -308,7 +343,7 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
     // Premium): la primera foto de un periodo nuevo cierra el anterior (roll-forward
     // del servidor), y iniciar un viaje sigue bloqueado hasta que exista la foto del
     // periodo en curso (needsCheckpointStartThisWeek en tracking_controller).
-    widget.onTripEnded?.call();
+    onTripEnded?.call();
   }
 
   @override
@@ -325,6 +360,7 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
       _pulseController.stop();
     }
 
+    if (widget.buttonsOnly) return _buildButtons(appState, state);
     if (widget.compact) return _buildCompact(appState, state);
 
     return AnimatedSize(
@@ -441,6 +477,68 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
     );
   }
 
+  Widget _buildButtons(AppState appState, TrackingState state) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final ink = isDark ? const Color(0xFFFAF6EE) : const Color(0xFF2E281F);
+
+    Widget button(String key, IconData icon, VoidCallback onTap, {required Color bg, required Color fg, Color? border}) {
+      return FilledButton(
+        onPressed: onTap,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(54),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          backgroundColor: bg,
+          foregroundColor: fg,
+          side: border == null ? null : BorderSide(color: border),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 24),
+              const SizedBox(width: 8),
+              Text(appState.tr(key), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_ending) {
+      return SizedBox(
+        height: 54,
+        child: Center(
+          child: SizedBox.square(
+            dimension: 26,
+            child: CircularProgressIndicator(strokeWidth: 3, color: isDark ? ink : const Color(0xFF2C6C99)),
+          ),
+        ),
+      );
+    }
+    if (state == TrackingState.idle) {
+      return button('dash_start', Icons.play_arrow_rounded, () => _handlePress(appState),
+          bg: const Color(0xFF2C6C99), fg: Colors.white);
+    }
+    final paused = state == TrackingState.paused;
+    return Row(
+      children: [
+        Expanded(
+          child: paused
+              ? button('dash_resume', Icons.play_arrow_rounded, () => _handlePress(appState),
+                  bg: const Color(0xFF2C6C99), fg: Colors.white)
+              : button('dash_pause', Icons.pause_rounded, () => _handlePress(appState),
+                  bg: Colors.transparent, fg: ink, border: isDark ? const Color(0xFF574F40) : const Color(0xFFCFC3A8)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: button('dash_end', Icons.stop_rounded, () => _handleEndTrip(appState),
+              bg: ink, fg: isDark ? const Color(0xFF2E281F) : Colors.white),
+        ),
+      ],
+    );
+  }
+
   Widget _buildCompact(AppState appState, TrackingState state) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textColor = isDark ? Colors.white : const Color(0xFF2E281F);
@@ -459,9 +557,9 @@ class _TrackingActionButtonState extends State<TrackingActionButton>
     final String subtitle;
     if (isIdle) {
       title = appState.tr('ready_to_track');
-      // Premium tracks by itself, so there is nothing to pick or press: this line
-      // says so (Basic keeps "pick your activity and start your trip").
-      subtitle = appState.tr(appState.premiumEntitled ? 'ready_to_track_auto' : 'ready_to_track_body');
+      // Basic and Premium track by themselves, so there is nothing to pick or press: this
+      // line says so (Simple mode keeps "pick your activity and start your trip").
+      subtitle = appState.tr(appState.hasPlan ? 'ready_to_track_auto' : 'ready_to_track_body');
     } else if (state == TrackingState.paused) {
       title = appState.tr('tracking_paused_label');
       subtitle = appLabel;

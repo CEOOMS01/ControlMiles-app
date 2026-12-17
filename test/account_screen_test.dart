@@ -13,7 +13,7 @@ import 'package:controlmiles/screens/app_menu_screen.dart';
 import 'package:controlmiles/screens/profile_screen.dart';
 import 'package:controlmiles/screens/settings_screen.dart';
 import 'package:controlmiles/views/my_work_screen.dart';
-import 'package:controlmiles/widgets/dashboard_action.dart';
+import 'package:controlmiles/widgets/dashboard_bottom_bar.dart';
 import 'package:controlmiles/onboarding/product_tour.dart';
 
 void main() {
@@ -83,7 +83,7 @@ void main() {
   });
 
   for (final scale in const [1.0, 1.5]) {
-    testWidgets('the three dashboard buttons are the same size at text ${scale}x', (tester) async {
+    testWidgets('the four buttons of the bottom bar fit at text ${scale}x', (tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1;
       tester.platformDispatcher.textScaleFactorTestValue = scale;
@@ -91,21 +91,27 @@ void main() {
         tester.view.reset();
         tester.platformDispatcher.clearTextScaleFactorTestValue();
       });
-      Widget action(String label) => Expanded(
-            child: DashboardAction(icon: Icons.menu_rounded, label: label, background: Colors.black, foreground: Colors.white, onPressed: () {}),
-          );
+      var tapped = '';
+      DashboardBarItem item(String label) =>
+          DashboardBarItem(icon: Icons.menu_rounded, label: label, onTap: () => tapped = label);
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
-          body: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(children: [action('MENU'), const SizedBox(width: 12), action('HISTORIQUE DES TRAJETS'), const SizedBox(width: 12), action('RAPPORTS')]),
+          bottomNavigationBar: DashboardBottomBar(
+            items: [item('HISTORIQUE DES TRAJETS'), item('RAPPORTS'), item('MENU')],
           ),
         ),
       ));
       await tester.pump();
       expect(tester.takeException(), isNull);
-      final sizes = tester.widgetList(find.byType(DashboardAction)).map((w) => tester.getSize(find.byWidget(w))).toSet();
-      expect(sizes.length, 1);
+      final widths = {
+        for (final e in find.descendant(of: find.byType(DashboardBottomBar), matching: find.byType(InkWell)).evaluate())
+          e.size!.width.round(),
+      };
+      expect(widths.length, 1);
+      // Three buttons, each as wide as when the bar held four (2026-12-17).
+      expect(widths.single, ((tester.view.physicalSize.width / tester.view.devicePixelRatio - 24) / 4).round());
+      await tester.tap(find.text('MENU'));
+      expect(tapped, 'MENU');
     });
   }
 

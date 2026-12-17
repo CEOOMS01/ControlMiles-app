@@ -55,10 +55,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'background_gps_service.dart';
 import 'drive_wake.dart';
+import 'walk_before_drive.dart';
 import 'tracking_controller.dart';
 import '../logic/app_state.dart';
 import '../logic/plan_grace.dart';
 import '../services/gig_app_detection_service.dart';
+import '../services/active_device_service.dart';
 import '../services/diag_log.dart';
 import '../services/notification_service.dart';
 import '../services/odometer_capture_service.dart';
@@ -203,18 +205,18 @@ class AutoTripDetectionService {
 
   static bool _armTriedThisRun = false;
 
-  /// Premium accounts keep automatic detection on without any button
+  /// Basic and Premium accounts keep automatic detection on without any button
   /// (2026-11-05): it sleeps and wakes when the phone moves. Called when the
   /// Dashboard opens or resumes. Nothing is shown when everything needed is
   /// already there (location all the time, the app-detection permission in Apps
   /// mode, this cycle's odometer photo); the camera is asked once per app start
-  /// only when the cycle still has no reading. Does nothing for Basic accounts,
+  /// only when the cycle still has no reading. Does nothing without a plan (Simple mode),
   /// for a driver who turned it off in Settings, or before they chose a work mode.
   static Future<void> ensureArmed(BuildContext context, AppState appState, {bool force = false}) async {
     // [force]: the driver just changed how they work from the Dashboard, so it is
     // fine to show what is missing (permission pages, the camera) right now.
     if (force) {
-      if (!appState.premiumEntitled || appState.autoDetectOffByUser) return;
+      if (!appState.hasPlan || appState.autoDetectOffByUser) return;
       if (appState.autoDetectEnabled) {
         if (appState.workMode == 'gig' &&
             GigAppDetectionService.instance.isSupported &&
@@ -227,7 +229,7 @@ class AutoTripDetectionService {
       await requestEnable(context, appState);
       return;
     }
-    if (!appState.premiumEntitled || appState.autoDetectEnabled || appState.autoDetectOffByUser) return;
+    if (!appState.hasPlan || appState.autoDetectEnabled || appState.autoDetectOffByUser) return;
     final mode = appState.workMode;
     if (mode != 'general' && mode != 'gig') return;
     if (TrackingController.currentState != TrackingState.idle) return;
@@ -460,6 +462,8 @@ class AutoTripDetectionService {
   /// Armed in this isolate, or armed according to the saved setting. The second
   /// is what the headless isolate Android starts while the app is closed sees:
   /// it never ran setEnabled, so its own flag is false.
+  Future<bool> isArmedNow() => _isArmedNow();
+
   Future<bool> _isArmedNow() async {
     final prefs = await SharedPreferences.getInstance();
     // The headless isolate's cache can be older than what the app saved since.
@@ -473,15 +477,31 @@ class AutoTripDetectionService {
   ///  * General: whatever app is open.
   ///  * Apps (Premium "gig"): only when one of the apps the driver marked was
   ///    the last one opened, i.e. they opened it and then moved.
-  Future<void> handleIdleFix({required double speedMps, required double accuracy}) async {
+  Future<void> handleIdleFix({
+    required double speedMps,
+    required double accuracy,
+    double? lat,
+    double? lng,
+  }) async {
     if (_promptActive) return;
+    if (_verifying) {
+      _checkFixes++;
+      if (accuracy <= 100 && speedMps > _checkTopSpeed) _checkTopSpeed = speedMps;
+      if (accuracy <= 100 && speedMps >= _drivingSpeedMps) _checkMovingFixes++;
+      if (lat != null && lng != null) {
+        _walk.add(lat: lat, lng: lng, speedMps: speedMps, accuracy: accuracy);
+      }
+    }
     if (accuracy > 100 || speedMps < _drivingSpeedMps) {
       _drivingFixes = 0;
       return;
     }
     if (!await _isArmedNow()) return;
     final stoppedAt = TrackingController.lastStopAt;
-    if (stoppedAt != null && DateTime.now().difference(stoppedAt) < _restartCooldown) return;
+    if (stoppedAt != null && DateTime.now().difference(stoppedAt) < _restartCooldown) {
+      if (_verifying) _checkHeldBack = 'cooldown';
+      return;
+    }
     if (speedMps < _fastDrivingSpeedMps && ++_drivingFixes < 2) return;
     _drivingFixes = 0;
 
@@ -500,10 +520,14 @@ class AutoTripDetectionService {
     _lastAppLookupAt = now;
     // The app the driver opened may already be behind the map it sent them to.
     final gigAppId = await GigAppDetectionService.instance.detectActiveGigAppId(
-      await _selectedApps(),
-      leftWithin: _gigAppLeftWithin,
-    );
-    if (gigAppId == null) return;
+          await _selectedApps(),
+          leftWithin: _gigAppLeftWithin,
+        ) ??
+        (_verifying ? _resumeApp : null);
+    if (gigAppId == null) {
+      if (_verifying) _checkHeldBack = 'no_app';
+      return;
+    }
     lastDetectedGigAppId = gigAppId;
     try {
       await _autoStartTrip(gigAppId);
@@ -530,16 +554,36 @@ class AutoTripDetectionService {
       return;
     }
     if (!await _serverPlanAllowsAutomaticTrips()) return;
+    if (!await ActiveDeviceService.mayStartByItself()) return;
     if (await _hasOpenTrip()) {
       DiagLog.add('wake ignored: a trip is already open');
       return;
     }
-    if (info.hasAnchor) {
+    // "location": the phone's location was off and is back; "outside": the fence was put
+    // back when the phone had already left it. Either way nobody knows when it moved, so
+    // the old parking spot is not where this trip starts (2026-12-15).
+    if (info.source == 'location') await TrackingController.forgetParking();
+    if (info.hasAnchor && info.source != 'location' && info.source != 'outside') {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_anchorPrefKey, '${info.lat},${info.lng},${DateTime.now().millisecondsSinceEpoch}');
+      final tag = info.source == 'fence' ? ',exit' : '';
+      await prefs.setString(_anchorPrefKey, '${info.lat},${info.lng},${DateTime.now().millisecondsSinceEpoch}$tag');
     }
     // A vehicle signal gets a little longer: in Apps mode the driver opens the app first.
     await _verifyDriving(info.source == 'vehicle' ? const Duration(seconds: 200) : _verifyWindow);
+  }
+
+  // The app of the trip that closed because the location was off too long: if the car is
+  // moving when it is back, the new trip is that app's even if it was not opened lately.
+  String? _resumeApp;
+
+  /// The location came back long after it went off and the old trip was closed.
+  Future<void> onLocationRestored(String? app) async {
+    _resumeApp = app == 'custom' ? null : app;
+    try {
+      await _verifyDriving(const Duration(seconds: 200));
+    } finally {
+      _resumeApp = null;
+    }
   }
 
   /// The phone left its parking fence: listen with the light GPS profile for a couple
@@ -547,27 +591,44 @@ class AutoTripDetectionService {
   /// of a vehicle (and, in Apps mode, one of the driver's apps is in front). If it
   /// never is, it was not a drive: the GPS goes back to sleep and the fence moves here.
   bool _verifying = false;
+  final WalkBeforeDrive _walk = WalkBeforeDrive();
+  // What the current drive check saw, for the diagnostic when no trip came of it.
+  int _checkFixes = 0;
+  double _checkTopSpeed = 0;
+  int _checkMovingFixes = 0;
+  // Why a fix at driving speed did not start the trip: 'cooldown' (a trip had just
+  // closed) or 'no_app' (Apps mode, none of the driver's apps opened lately).
+  String? _checkHeldBack;
 
   Future<void> _verifyDriving(Duration window) async {
     // Android can repeat the vehicle signal while the phone sits in a parked car: one
     // check at a time.
     if (_verifying) return;
     _verifying = true;
+    _walk.reset();
+    _checkFixes = 0;
+    _checkTopSpeed = 0;
+    _checkMovingFixes = 0;
+    _checkHeldBack = null;
+    final startedAt = DateTime.now();
     try {
-      await _verifyDrivingNow(window);
+      await _verifyDrivingNow(window, startedAt);
     } finally {
       _verifying = false;
     }
   }
 
-  Future<void> _verifyDrivingNow(Duration window) async {
+  Future<void> _verifyDrivingNow(Duration window, DateTime startedAt) async {
     if (await _isGeneralMode()) {
       if (!await _isWithinAutoSchedule(DateTime.now())) {
+        // (On only after a trip closed because the location had been off.)
+        await BackgroundGpsService.stopTracking();
         await DriveWake.refreshFence();
         return;
       }
     } else {
       if ((await _selectedApps()).isEmpty) {
+        await BackgroundGpsService.stopTracking();
         await DriveWake.refreshFence();
         return;
       }
@@ -588,17 +649,74 @@ class AutoTripDetectionService {
       // No trip came of it: forget this wake-up's parking spot, so a trip the driver
       // starts by hand a minute later never borrows it.
       (await SharedPreferences.getInstance()).remove(_anchorPrefKey);
+      // A late start shows here: no fixes means the GPS never answered; a top speed
+      // under 4.5 m/s means the phone was not in a moving car during the check.
+      final drove = carLeft(movingFixes: _checkMovingFixes, topSpeedMps: _checkTopSpeed);
+      DiagLog.add('drive check ended', {
+        'fixes': _checkFixes,
+        'top': _checkTopSpeed.toStringAsFixed(1),
+        'secs': window.inSeconds,
+        if (drove) 'moving': _checkMovingFixes,
+        if (drove && _checkHeldBack != null) 'held': _checkHeldBack,
+      });
+      // The car drove off and no trip came of it (yet): the fence moves to where the
+      // car is now, so a trip that starts in the next minutes must still begin at the
+      // parking spot (2026-12-17, 1.2 mi lost at 11:09).
+      if (drove) await TrackingController.markParkingLeft(startedAt);
       await BackgroundGpsService.stopTracking();
       await DriveWake.refreshFence();
     }
   }
 
-  /// When the server first said "not Premium" (ms since epoch); cleared once it says yes.
+  /// The check saw the car really driving: two fixes at driving speed, or one fast one
+  /// (the same rule that starts a trip).
+  @visibleForTesting
+  static bool carLeft({required int movingFixes, required double topSpeedMps}) =>
+      movingFixes >= 2 || topSpeedMps >= _fastDrivingSpeedMps;
+
+  /// The driver walked away from the parking fence and then got into a car while the
+  /// check was listening (2026-12-06): the trip begins where the walk ended, not at
+  /// the fence, so the walk is not counted as driven miles. Only when Android also
+  /// said the phone was on foot after the fence was set (see [WalkBeforeDrive]).
+  Future<void> _startPastWalk() async {
+    if (!_verifying) return;
+    final end = _walk.walkEnd;
+    if (end == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_anchorPrefKey);
+      if (raw == null) return;
+      final info = await DriveWake.wakeInfo();
+      final fenceAt = info.at;
+      final footAt = info.footAt;
+      if (fenceAt == null || footAt == null || !footAt.isAfter(fenceAt)) return;
+      // "walk" makes it win over the saved parking spot: the car was not there.
+      await prefs.setString(_anchorPrefKey, '${end.$1},${end.$2},${DateTime.now().millisecondsSinceEpoch},walk');
+      DiagLog.add('trip start moved past a walk', {
+        'from': raw.split(',').take(2).map((v) => DiagLog.coarse(double.tryParse(v) ?? 0)).join(','),
+        'to': '${DiagLog.coarse(end.$1)},${DiagLog.coarse(end.$2)}',
+      });
+    } catch (e) {
+      debugPrint('[AutoTrip] could not move the start past a walk: $e');
+    }
+  }
+
+  /// Whether a profiles row allows automatic trips: yes with Basic or Premium, no only when
+  /// both are clearly false, null (a doubt) otherwise.
+  @visibleForTesting
+  static bool? entitledFrom(Map<String, dynamic> row) {
+    final base = row['base_entitled'];
+    final premium = row['premium_entitled'];
+    if (base == true || premium == true) return true;
+    return base == false && premium == false ? false : null;
+  }
+
+  /// When the server first said "no plan" (ms since epoch); cleared once it says yes.
   static const String _lapseSincePrefKey = 'controlmiles_premium_lapse_since';
 
-  /// Automatic trips are Premium, and the database decides that, not the phone's saved
+  /// Automatic trips need a plan (Basic or Premium), and the database decides that, not the phone's saved
   /// copy: a plan can lapse with the app closed for days. Detection only turns itself
-  /// off when the server clearly says "not Premium" AND [PlanGrace.grace] has passed
+  /// off when the server clearly says "no plan" AND [PlanGrace.grace] has passed
   /// since it first said so; the driver gets a notice then. Any doubt (no signal, no
   /// profile row, an empty field) never turns anything off nor erases what the phone
   /// knows (2026-11-25: before, one odd answer silently switched detection off for good).
@@ -612,13 +730,12 @@ class AutoTripDetectionService {
     try {
       final row = await Supabase.instance.client
           .from('profiles')
-          .select('premium_entitled')
+          .select('base_entitled, premium_entitled')
           .eq('id', user.id)
           .maybeSingle();
       if (row != null) {
         answered = true;
-        final v = row['premium_entitled'];
-        entitled = v is bool ? v : null;
+        entitled = entitledFrom(row);
       }
     } catch (_) {
       // No signal: the phone's copy decides.
@@ -629,7 +746,8 @@ class AutoTripDetectionService {
     final verdict = PlanGrace.decide(
       answered: answered,
       entitled: entitled,
-      cachedEntitled: prefs.getBool('controlmiles_premium_entitled') ?? false,
+      cachedEntitled: (prefs.getBool('controlmiles_base_entitled') ?? false) ||
+          (prefs.getBool('controlmiles_premium_entitled') ?? false),
       lapseSince: lapseMs == null ? null : DateTime.fromMillisecondsSinceEpoch(lapseMs),
       now: now,
     );
@@ -637,7 +755,7 @@ class AutoTripDetectionService {
     switch (verdict) {
       case PlanVerdict.allowed:
         if (entitled == true) {
-          await prefs.setBool('controlmiles_premium_entitled', true);
+          await prefs.setBool('controlmiles_base_entitled', true);
           await prefs.remove(_lapseSincePrefKey);
         }
         return true;
@@ -655,6 +773,7 @@ class AutoTripDetectionService {
         _armed = false;
         await prefs.setBool(_enabledPrefKey, false);
         await prefs.setBool('controlmiles_premium_entitled', false);
+        await prefs.setBool('controlmiles_base_entitled', false);
         await prefs.remove(_lapseSincePrefKey);
         await DriveWake.unregister();
         await NotificationService.instance.showAutoTrackingOff();
@@ -700,6 +819,7 @@ class AutoTripDetectionService {
   Future<void> _autoStartTrip(String gigAppId) async {
     if (_promptActive) return;
     _promptActive = true;
+    await _startPastWalk();
     _promptStuckTimer?.cancel();
     _promptStuckTimer = Timer(_promptStuckTimeout, () {
       _promptActive = false;
@@ -721,7 +841,7 @@ class AutoTripDetectionService {
 
     // Headless isolate: Supabase and the saved account are not loaded yet.
     await SupabaseBootstrap.ensure();
-    if (!await _serverPlanAllowsAutomaticTrips()) {
+    if (!await _serverPlanAllowsAutomaticTrips() || !await ActiveDeviceService.mayStartByItself()) {
       _promptStuckTimer?.cancel();
       _promptActive = false;
       return;

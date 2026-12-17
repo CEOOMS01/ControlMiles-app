@@ -25,14 +25,20 @@ class UpdateRequirement {
 /// widgets/update_gate.dart; this class only decides and remembers.
 ///
 /// Publishing: set `latest_build` in `app_versions` only when the new build can really
-/// be downloaded from Google Play (a staged or late rollout would lock out phones that
+/// be downloaded from its store (row 'gig' for Google Play, 'gig_ios' for the App Store) (a staged or late rollout would lock out phones that
 /// cannot update yet).
 class AppUpdateService {
   AppUpdateService._();
 
-  static const _app = 'gig';
-  static const _fallbackStoreUrl =
-      'https://play.google.com/store/apps/details?id=com.olimsys.controlmiles';
+  // iPhone has its own row (2026-12-17): the App Store and Google Play approve builds on
+  // different days, so one number for both would lock out phones whose store does not
+  // have the build yet. With no 'gig_ios' row an iPhone is never blocked.
+  static String get _app =>
+      defaultTargetPlatform == TargetPlatform.iOS ? 'gig_ios' : 'gig';
+  static String get _fallbackStoreUrl =>
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? 'https://apps.apple.com/us/search?term=ControlMiles'
+          : 'https://play.google.com/store/apps/details?id=com.olimsys.controlmiles';
   static const _kRequiredBuild = 'app_update_required_build';
   static const _kStoreUrl = 'app_update_store_url';
   static const _minGap = Duration(minutes: 10);

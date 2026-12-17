@@ -15,9 +15,12 @@ import '../i18n/app_texts.dart';
 import '../logic/app_state.dart';
 import '../models/gig_app.dart';
 import '../models/tracking_session.dart';
+import '../models/trip_toll.dart';
+import '../services/toll_service.dart';
 import '../theme/cm_colors.dart';
 import '../widgets/brand_loader.dart';
 import '../widgets/purpose_prompt.dart';
+import '../widgets/toll_sheet.dart';
 import '../widgets/trip_card.dart';
 import '../widgets/pinned_bar.dart';
 import '../widgets/simple_mode_banner.dart';
@@ -44,14 +47,60 @@ class _TripsScreenState extends State<TripsScreen> {
   bool _calendarOpen = false;
   int _calYear = DateTime.now().year;
   final Set<String> _open = {};
+  // The card where a toll is being typed.
+  String? _tollCard;
   Set<String> _adminOrgIds = {};
+  // Tolls by leg (session section).
+  Map<String, List<TripToll>> _tolls = {};
 
   static const _businessGroup = {'business', 'delivery', 'errand', 'client', 'travel'};
 
   @override
   void initState() {
     super.initState();
+    TollService.changes.addListener(_loadTolls);
     _load();
+  }
+
+  @override
+  void dispose() {
+    TollService.changes.removeListener(_loadTolls);
+    super.dispose();
+  }
+
+  Future<void> _loadTolls() async {
+    if (widget.previewRows != null) return;
+    final all = await TollService.allOrNone();
+    if (!mounted) return;
+    setState(() {
+      _tolls = {};
+      for (final t in all) {
+        (_tolls[t.sectionId] ??= []).add(t);
+      }
+    });
+  }
+
+  List<TripToll> _tollsOf(TripData t) => [for (final s in t.sections) ...?_tolls[s.id]];
+
+  TollTotals _tollTotals(List<TripData> trips) => TollTotals.of(
+        [for (final t in trips) ..._tollsOf(t)],
+        {for (final t in trips) for (final sec in t.sections) sec.id: sec},
+      );
+
+  void _toggleToll(TripData trip) {
+    final s = context.read<AppState>();
+    if (trip.tollSection == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.tr('tolls_only_business'))));
+    } else if (!s.canAddTolls) {
+      TollSheet.showPremium(context);
+    } else {
+      setState(() => _tollCard = _tollCard == trip.key ? null : trip.key);
+    }
+  }
+
+  Future<void> _openToll(TripData trip, TripToll toll) async {
+    final section = trip.sections.where((s) => s.id == toll.sectionId).firstOrNull;
+    if (section != null) await TollSheet.open(context, section, toll: toll);
   }
 
   // ── data ────────────────────────────────────────────────────────────────
@@ -86,7 +135,8 @@ class _TripsScreenState extends State<TripsScreen> {
         }
       }
 
-      // Both requests at once; neither depends on the other.
+      // All at once; none depends on the others.
+      _loadTolls();
       final dataF = allTrips();
 
       final adminF = Supabase.instance.client
@@ -178,6 +228,7 @@ class _TripsScreenState extends State<TripsScreen> {
           throw const PostgrestException(message: 'Not allowed to delete this trip', code: '42501');
         }
       }
+      await TollService.removePhotosOf(_tollsOf(trip));
       if (!mounted) return;
       setState(() => _trips.removeWhere((t) => t.key == trip.key));
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(appState.tr('delete_trip_success'))));
@@ -275,6 +326,11 @@ class _TripsScreenState extends State<TripsScreen> {
               onEditAddress: () async {
                 if (await TripEdits.editAddresses(context, t) && mounted) setState(() {});
               },
+              tolls: _tollsOf(t),
+              onAddToll: () => _toggleToll(t),
+              tollOpen: _tollCard == t.key,
+              onTollDone: () => setState(() => _tollCard = null),
+              onToll: (toll) => _openToll(t, toll),
               onNote: () async {
                 if (await TripEdits.editNote(context, t) && mounted) setState(() {});
               },
@@ -385,7 +441,7 @@ class _TripsScreenState extends State<TripsScreen> {
 
   Widget _monthHeader(AppState s, bool dark, List<TripData> month) {
     final miles = month.fold<double>(0, (a, t) => a + t.miles);
-    final money = month.fold<double>(0, (a, t) => a + t.deduction);
+    final money = month.fold<double>(0, (a, t) => a + t.deduction) + _tollTotals(month).deductible;
     final lang = s.currentLanguage.code;
     final label = _month == null ? '' : DateFormat('MMMM yyyy', lang).format(DateTime.parse('${_month!}-01'));
 
@@ -514,6 +570,7 @@ class _TripsScreenState extends State<TripsScreen> {
         money[group] = (money[group] ?? 0) + sec.totalMiles * rate / 100.0;
       }
     }
+    final tolls = _tollTotals(month);
     final keys = miles.keys.toList()..sort((a, b) => (money[b] ?? 0).compareTo(money[a] ?? 0));
     if (keys.isEmpty) {
       return Padding(
@@ -547,6 +604,21 @@ class _TripsScreenState extends State<TripsScreen> {
                     width: 64,
                     child: Text(tripMoney(money[keys[i]]!), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
+                ],
+              ),
+            ),
+          ],
+          if (tolls.deductible > 0) ...[
+            Divider(height: 1, color: dark ? CmColors.ink : CmColors.sand),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(s.tr('tolls_title'),
+                        style: TextStyle(fontWeight: FontWeight.w700, color: dark ? Colors.white : CmColors.ink)),
+                  ),
+                  Text(tripMoney(tolls.deductible), style: const TextStyle(fontWeight: FontWeight.w800)),
                 ],
               ),
             ),

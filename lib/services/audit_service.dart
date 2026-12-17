@@ -29,7 +29,9 @@ class AuditService {
         return;
       }
 
-      final now = DateTime.now().toIso8601String();
+      // UTC (2026-12-15): local time without its zone was stored as if it were UTC, five
+      // hours early.
+      final now = DateTime.now().toUtc().toIso8601String();
       final prevHash = await _getLastHash(sessionId);
 
       final safePayload = Map<String, dynamic>.from(payload);
@@ -71,7 +73,7 @@ class AuditService {
         return;
       }
 
-      final now = DateTime.now().toIso8601String();
+      final now = DateTime.now().toUtc().toIso8601String();
       final prevHash = await _getLastHash(evidence.sessionId);
 
       final newHash = hashJson({
@@ -131,6 +133,31 @@ class AuditService {
     } catch (e) {
       debugPrint("[Audit Error] Failed to fetch events: $e");
       return [];
+    }
+  }
+
+  /// The stretches of a trip with the phone's location off (see TrackingController):
+  /// minutes, and the straight-line miles when both ends are known. Empty on any failure.
+  static Future<List<({String? sectionId, int minutes, double? miles})>> locationGaps(String sessionId) async {
+    try {
+      final rows = await db
+          .from("audit_events")
+          .select("section_id, payload")
+          .eq("session_id", sessionId)
+          .eq("event_type", "LOCATION_OFF_GAP")
+          .order("created_at", ascending: true);
+      return [
+        for (final r in rows)
+          if (r["payload"] case final Map p)
+            (
+              sectionId: r["section_id"] as String?,
+              minutes: (p["minutes"] as num?)?.toInt() ?? 0,
+              miles: (p["straight_miles"] as num?)?.toDouble(),
+            ),
+      ];
+    } catch (e) {
+      debugPrint("[Audit Error] Failed to fetch location gaps: $e");
+      return const [];
     }
   }
 

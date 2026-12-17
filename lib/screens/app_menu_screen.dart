@@ -5,12 +5,15 @@
 // a full page with what used to be the side menu.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../i18n/app_texts.dart';
 import '../logic/app_state.dart';
 import '../routes/app_routes.dart';
 import '../widgets/app_version_text.dart';
 import '../onboarding/product_tour.dart';
+import '../theme/greeting_style.dart';
+import 'greeting_style_screen.dart';
 
 class AppMenuScreen extends StatefulWidget {
   const AppMenuScreen({super.key});
@@ -54,7 +57,7 @@ class _AppMenuScreenState extends State<AppMenuScreen> {
       if (!mounted) return;
       ProductTour.run(
         context,
-        id: appState.premiumEntitled ? TourIds.menu : TourIds.menuBasic,
+        id: appState.hasPlan ? TourIds.menu : TourIds.menuBasic,
         scope: _scope.name,
         keys: [for (final k in _tourOrder) _tourKeys[k]!],
       );
@@ -87,7 +90,11 @@ class _AppMenuScreenState extends State<AppMenuScreen> {
    }
    _maybeStartTour(appState);
 
-    return Scaffold(
+    // The header is dark in both themes and there is no app bar to say so: without this
+    // the clock and the battery stayed dark on it.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
       backgroundColor: bgColor,
       body: Column(
         children: [
@@ -124,6 +131,15 @@ class _AppMenuScreenState extends State<AppMenuScreen> {
                   icon: Icons.assessment_rounded,
                   labelKey: 'reports',
                   route: AppRoutes.reports,
+                  textColor: textColor,
+                  chevronColor: chevronColor,
+                ),
+                _buildMenuItem(
+                  context: context,
+                  appState: appState,
+                  icon: Icons.toll_rounded,
+                  labelKey: 'tolls_title',
+                  route: AppRoutes.tolls,
                   textColor: textColor,
                   chevronColor: chevronColor,
                 ),
@@ -186,6 +202,53 @@ class _AppMenuScreenState extends State<AppMenuScreen> {
                 ),
 
                 Divider(indent: 20, endIndent: 20, height: 20, color: dividerColor),
+                // Dark or day mode right in the menu, above Log out (owner, 2026-12-06);
+                // the same setting as in Preferences.
+                ListTile(
+                  leading: Icon(
+                    appState.isDarkMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 24,
+                  ),
+                  title: Text(
+                    appState.tr('dark_mode'),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: textColor),
+                  ),
+                  trailing: Switch(
+                    value: appState.isDarkMode,
+                    onChanged: (v) => appState.setDarkMode(v),
+                  ),
+                  onTap: () => appState.toggleDarkMode(),
+                ),
+                ListTile(
+                  leading: Icon(Icons.palette_rounded, color: Theme.of(context).colorScheme.primary, size: 24),
+                  title: Text(
+                    appState.tr('gs_title'),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: textColor),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: appState.greetingStyle
+                              .colors(GreetingMoment.of(DateTime.now()), dark: isDark)
+                              .background,
+                          border: Border.all(color: chevronColor, width: 1.5),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(Icons.chevron_right, size: 18, color: chevronColor),
+                    ],
+                  ),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const GreetingStyleScreen()),
+                  ),
+                ),
                 ListTile(
                   leading: const Icon(Icons.logout_rounded, color: Colors.red),
                   title: Text(
@@ -202,6 +265,7 @@ class _AppMenuScreenState extends State<AppMenuScreen> {
           // Edge to edge on recent Android: the phone's own buttons covered this.
           SafeArea(top: false, child: _buildFooter(appState, isDark, dividerColor)),
         ],
+      ),
       ),
     );
   }
@@ -424,7 +488,7 @@ class _AppMenuScreenState extends State<AppMenuScreen> {
     );
     final step = _tourOrder.indexOf(labelKey);
     if (step < 0) return tile;
-    final basic = !appState.premiumEntitled && (labelKey == 'my_work_title' || labelKey == 'account_tracking');
+    final basic = !appState.hasPlan && (labelKey == 'my_work_title' || labelKey == 'account_tracking');
     return TourTarget(
       showcaseKey: _tourKeys[labelKey]!,
       scope: _scope.name,

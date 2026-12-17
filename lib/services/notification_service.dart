@@ -7,7 +7,11 @@
 //   2. "Checking your drive..." while the phone wakes up for a detected drive
 //      (packages/cm_drive_wake, a short-lived foreground service);
 //   3. "Did you finish your trip?" after 5 minutes without moving (this file);
-//   4. "Trip finished" when the app closed a trip that sat still (this file).
+//   4. "Trip finished" when the app closed a trip that sat still (this file). The first
+//      trip of an account gets a congratulation instead, once (2026-12-16, first_trip.dart).
+// 2026-12-15, the owner's decision: also when the phone's location goes off and comes
+// back (one notice that replaces itself; with no trip open the native side shows it,
+// LocationSwitch.kt) and when another app fakes the position.
 // Everything else that used to live here (forgotten-trip and pause reminders,
 // the weekly summary, work-hours and work-place reminders, GPS alerts, app-switch
 // and auto-start notices...) was removed. Alarms scheduled by older versions are
@@ -24,6 +28,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../i18n/app_texts.dart';
 import '../theme/app_colors.dart';
+import '../tracking/gps_watchdog.dart';
+import '../tracking/tracking_notification.dart';
 
 class NotificationService {
   NotificationService._internal();
@@ -33,8 +39,11 @@ class NotificationService {
 
   bool _initialized = false;
 
-  // Id of the one notification that remains.
   static const int _tripInfoId = 1045;
+  // Location off / back: shared with the native side (LocationSwitch.kt).
+  static const int _locationId = 1046;
+  static const int _mockId = 1047;
+  static const String _settingsPayload = 'location_settings';
 
   static const String _channelId = 'controlmiles_trip_alerts';
   static const String _channelName = 'Trip alerts';
@@ -101,6 +110,10 @@ class NotificationService {
       ));
       await _cancelOldNotifications(android);
       _initialized = true;
+      // The tap that opened the app when it was closed does not reach the callback.
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      final tapped = launch?.notificationResponse;
+      if ((launch?.didNotificationLaunchApp ?? false) && tapped != null) _onNotificationTapped(tapped);
       return true;
     } catch (e) {
       debugPrint('[NotificationService] init failed: $e');
@@ -136,7 +149,10 @@ class NotificationService {
   }
 
   void _onNotificationTapped(NotificationResponse response) {
-    // Every notice only opens the app; none has buttons of its own.
+    // Every notice opens the app; those about the location go on to its settings.
+    if (response.payload == _settingsPayload || response.actionId == _settingsPayload) {
+      unawaited(GpsWatchdog.openSettings());
+    }
   }
 
   // The language comes straight from SharedPreferences (same key as AppState),
@@ -183,6 +199,32 @@ class NotificationService {
     );
   }
 
+  /// The car moved, but the account is in use on another phone, so this one recorded
+  /// nothing (2026-12-15, see ActiveDeviceService).
+  Future<void> showOtherDeviceInUse(String? device) async {
+    if (!await _lightInit()) return;
+    final title = await _tr('other_device_notice_title');
+    final body = (await _tr('other_device_notice_body'))
+        .replaceFirst('{device}', device == null || device.isEmpty ? await _tr('other_device_unknown') : device);
+    await _plugin.show(
+      _tripInfoId,
+      title,
+      body,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channelId,
+          _channelName,
+          channelDescription: _channelDescription,
+          importance: Importance.high,
+          priority: Priority.high,
+          color: kBrandSeed,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      ),
+      payload: 'trip_info',
+    );
+  }
+
   /// The app closed a trip that sat still for too long.
   Future<void> showTripAutoClosed() async {
     if (!await _lightInit()) return;
@@ -204,5 +246,103 @@ class NotificationService {
       ),
       payload: 'trip_info',
     );
+  }
+
+  /// The account's first saved trip (see FirstTrip), in place of [showTripAutoClosed].
+  Future<bool> showFirstTrip(double miles) async {
+    if (!await _lightInit()) return false;
+    final prefs = await SharedPreferences.getInstance();
+    final metric = prefs.getBool('controlmiles_unit_system') ?? false;
+    final title = await _tr('first_trip_title');
+    final body = (await _tr('first_trip_body'))
+        .replaceFirst('{miles}', trackingNotificationText(miles: miles, metric: metric));
+    await _plugin.show(
+      _tripInfoId,
+      title,
+      body,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channelId,
+          _channelName,
+          channelDescription: _channelDescription,
+          importance: Importance.high,
+          priority: Priority.high,
+          color: kBrandSeed,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      ),
+      payload: 'trip_info',
+    );
+    return true;
+  }
+
+  // ============================================================
+  // THE PHONE'S LOCATION (see GpsWatchdog)
+  // ============================================================
+  Future<void> _showLocation(int id, String titleKey, String bodyKey, {bool settings = false}) async {
+    try {
+      if (!((await SharedPreferences.getInstance()).getBool('notifications_enabled') ?? true)) return;
+      if (!await _lightInit()) return;
+      final title = await _tr(titleKey);
+      final body = await _tr(bodyKey);
+      await _plugin.show(
+        id,
+        title,
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _channelId,
+            _channelName,
+            channelDescription: _channelDescription,
+            importance: Importance.high,
+            priority: Priority.high,
+            color: kBrandSeed,
+            styleInformation: BigTextStyleInformation(body),
+            actions: [
+              if (settings)
+                AndroidNotificationAction(
+                  _settingsPayload,
+                  await _tr('gps_open_settings'),
+                  showsUserInterface: true,
+                ),
+            ],
+          ),
+        ),
+        payload: settings ? _settingsPayload : 'location_info',
+      );
+    } catch (e) {
+      debugPrint('[NotificationService] location notice failed: $e');
+    }
+  }
+
+  /// The trip is paused: the phone's location went off, or the app lost its permission.
+  Future<void> showLocationOff({required bool permission}) => permission
+      ? _showLocation(_locationId, 'gps_perm_title', 'gps_perm_body', settings: true)
+      : _showLocation(_locationId, 'gps_off_title', 'gps_off_body', settings: true);
+
+  /// The location is off and there is no trip (the paused one was just ended).
+  Future<void> showLocationOffIdle() =>
+      _showLocation(_locationId, 'gps_off_idle_title', 'gps_off_idle_body', settings: true);
+
+  /// The location is back: the same trip goes on, or the old one closed.
+  Future<void> showLocationBack({required bool sameTrip}) => sameTrip
+      ? _showLocation(_locationId, 'gps_resumed_title', 'gps_resumed_body')
+      : _showLocation(_locationId, 'gps_restarted_title', 'gps_restarted_body');
+
+  /// The location is back but the trip could not go on by itself.
+  Future<void> showLocationNeedsResume() => _showLocation(_locationId, 'gps_back_title', 'gps_back_body');
+
+  Future<void> cancelLocationNotice() => _cancel(_locationId);
+
+  Future<void> showMockLocation() => _showLocation(_mockId, 'gps_mock_title', 'gps_mock_body');
+
+  Future<void> cancelMockNotice() => _cancel(_mockId);
+
+  Future<void> _cancel(int id) async {
+    try {
+      if (await _lightInit()) await _plugin.cancel(id);
+    } catch (e) {
+      debugPrint('[NotificationService] cancel failed: $e');
+    }
   }
 }

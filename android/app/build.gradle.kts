@@ -106,8 +106,18 @@ flutter {
     source = "../.."
 }
 
+// Smaller app (2026-12-06): google_mlkit_text_recognition ships the bundled
+// text model (com.google.mlkit:text-recognition), about 11 MB of native code
+// and 1 MB of models on every phone. The Play services version below has the
+// same API (com.google.mlkit.vision.text.*) and keeps the model in Play
+// services instead; the manifest asks for it at install time.
+configurations.all {
+    exclude(group = "com.google.mlkit", module = "text-recognition")
+}
+
 dependencies {
     // Requerido por flutter_local_notifications junto con
     // isCoreLibraryDesugaringEnabled = true arriba.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 }

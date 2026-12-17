@@ -2,8 +2,9 @@
 // lib/views/rates_screen.dart
 //
 // "Rates" (2026-11-05): what the IRS pays per mile for each trip purpose, as of
-// today. Same figures the estimates use (lib/data/irs_rates.dart); the rate that
-// applies to a trip is the one in effect on the day it was driven.
+// today. Same figures the estimates use (lib/data/irs_rates.dart, loaded from the
+// server); the rate that applies to a trip is the one in effect on the day it was
+// driven. Before the IRS publishes the current year's rate, a line says so.
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -23,13 +24,6 @@ class RatesScreen extends StatelessWidget {
     ('moving', 'moving'),
     ('personal', 'personal_other'),
   ];
-
-  static String _money(double cents) {
-    final dollars = cents / 100;
-    // $0.76, $0.235, $0.00 -- as many decimals as the rate really has.
-    final text = dollars.toStringAsFixed(3);
-    return '\$${text.endsWith('0') ? text.substring(0, text.length - 1) : text}';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -73,12 +67,19 @@ class RatesScreen extends StatelessWidget {
                     child: Text(appState.tr(labelKey), style: TextStyle(fontSize: 17, color: textColor)),
                   ),
                   Text(
-                    _money(ratePerMileCentsForPurpose(id, today)),
+                    formatRateDollars(ratePerMileCentsForPurpose(id, today)),
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: subColor),
                   ),
                 ],
               ),
             ),
+          if (!IrsRates.isPublishedFor(today)) ...[
+            const SizedBox(height: 16),
+            Text(
+              appState.tr('rates_pending_year').replaceAll('{year}', '${today.year}'),
+              style: TextStyle(fontSize: 13, height: 1.4, color: textColor),
+            ),
+          ],
           const SizedBox(height: 16),
           Text(appState.tr('rates_note'), style: TextStyle(fontSize: 12, height: 1.4, color: subColor)),
         ],

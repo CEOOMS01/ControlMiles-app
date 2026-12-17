@@ -17,6 +17,7 @@ import 'services/supabase_bootstrap.dart';
 import 'services/diag_log.dart';
 import 'services/cgc_monitor_service.dart';
 import 'services/update_guard.dart';
+import 'data/irs_rates.dart';
 
 // Rutas, Estado e Internacionalización
 import 'routes/app_routes.dart';
@@ -35,6 +36,7 @@ import 'services/notification_service.dart';
 // Screens & Views
 import 'services/startup_router.dart';
 import 'widgets/brand_loader.dart';
+import 'widgets/active_device_gate.dart';
 import 'widgets/update_gate.dart';
 import 'views/welcome_page.dart';
 import 'screens/login_screen.dart';
@@ -48,6 +50,7 @@ import 'screens/reports_screen.dart';
 import 'screens/settings_screen.dart';
 import 'views/my_work_screen.dart';
 import 'screens/subscription_screen.dart';
+import 'screens/tolls_screen.dart';
 import 'screens/vehicle_screen.dart';
 
 // GlobalKey usado por NotificationService para navegar a Reports cuando se
@@ -144,6 +147,9 @@ Future<void> main() async {
   // Is this the first start of a newer build? (see services/update_guard.dart) Read
   // before any screen decides where to go; it is one small preferences read.
   await UpdateGuard.noteLaunch();
+  // The IRS rates saved on the phone at the last server read (data/irs_rates.dart), so
+  // the first screen already prices trips with them. One small preferences read.
+  await IrsRates.loadCached();
 
   startupMark('before runApp');
   // Inyectar el Estado Global
@@ -199,6 +205,11 @@ Future<void> _startBackgroundServices() async {
   } catch (e) {
     debugPrint('[Main] Warning: date formats failed: $e');
   }
+
+  // A new IRS rate (a row in irs_mileage_rates) reaches the phone here, with no new build.
+  unawaited(IrsRates.refresh().then((changed) {
+    if (changed) unawaited(DiagLog.add('irs rates updated', {'periods': IrsRates.periods.length}));
+  }));
 
   // Inicializar Background GPS Service
   try {
@@ -300,7 +311,16 @@ class _ControlMilesAppState extends State<ControlMilesApp> {
           child: Directionality(
             textDirection: appState.currentLanguage.textDirection,
             // Every new version is a required update (widgets/update_gate.dart).
-            child: UpdateGate(child: child!),
+            child: UpdateGate(
+              // And one phone at a time records trips (widgets/active_device_gate.dart).
+              child: ActiveDeviceGate(
+                onSignOut: () async {
+                  await appState.signOutAndClear();
+                  navigatorKey.currentState?.pushNamedAndRemoveUntil(AppRoutes.login, (_) => false);
+                },
+                child: child!,
+              ),
+            ),
           ),
         );
       },
@@ -493,6 +513,7 @@ final Map<String, WidgetBuilder> _appRoutes = {
   AppRoutes.reports: (_) => const ReportsScreen(),
   AppRoutes.history: (_) => const TripsScreen(),
   AppRoutes.settings: (_) => const ProfileScreen(),
+  AppRoutes.tolls: (_) => const TollsScreen(),
   AppRoutes.myWork: (_) => const MyWorkScreen(),
   AppRoutes.accountTracking: (_) => const SettingsScreen(section: AccountSection.tracking),
   AppRoutes.vehiclesReports: (_) => const SettingsScreen(section: AccountSection.vehiclesReports),

@@ -1,6 +1,9 @@
 // Olympus Mont Systems LLC - ControlMiles
 // lib/screens/dashboard_screen.dart
-// PRODUCTION READY - UPDATED COLORS, SWITCH BANNER, AND CLOUD STATUS
+//
+// The home screen: reads the data, starts, pauses and ends trips, arms automatic
+// detection and runs the product tour. What it shows is in widgets/dashboard_home.dart
+// (2026-12-15, the ring per app; no map here any more).
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -9,12 +12,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../tracking/tracking_controller.dart';
 import '../tracking/auto_trip_detection_service.dart';
-import '../models/gig_app.dart';
+import '../tracking/gps_watchdog.dart';
+import '../data/irs_rates.dart';
 import '../models/vehicle.dart';
 import '../routes/app_routes.dart';
+import '../services/active_device_service.dart';
+import '../services/dashboard_summary.dart';
 import '../services/vehicle_service.dart';
 import '../screens/trip_route_map_screen.dart';
-import '../data/irs_rates.dart';
 import '../widgets/purpose_prompt.dart';
 import '../widgets/work_mode_bar.dart';
 import '../services/diag_log.dart';
@@ -24,18 +29,22 @@ import '../utils/permission_gate.dart';
 import '../utils/permission_recovery_service.dart';
 import '../views/work_type_screen.dart';
 import '../widgets/brand_loader.dart';
+import '../widgets/dashboard_bottom_bar.dart';
+import '../theme/greeting_style.dart';
+import '../widgets/dashboard_home.dart';
 import '../widgets/full_bleed.dart';
-import '../widgets/cm_card_header.dart';
-import '../widgets/driver_live_map_view.dart';
-import '../widgets/dashboard_action.dart';
 import 'app_menu_screen.dart';
 import '../widgets/tracking_action_button.dart';
 import '../widgets/gig_app_selector.dart';
 import '../widgets/gps_issue_banner.dart';
+import '../widgets/trip_card.dart';
 import '../logic/app_state.dart';
 import '../logic/simple_mode.dart';
 import '../services/permission_report_service.dart';
 import '../onboarding/product_tour.dart';
+
+/// One finished app of the trip being recorded.
+typedef _Leg = ({String app, double miles, Duration time, String? purpose});
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -60,17 +69,35 @@ class _DashboardScreenState extends State<DashboardScreen>
   final _tMenu = GlobalKey();
   final _tFirstTrip = GlobalKey();
   bool _tourChecked = false;
-  bool trackingActive = false;
 
   final SupabaseClient _supabase = Supabase.instance.client;
 
   Timer? _uiTimer;
   Timer? _switchBannerTimer;
 
-  double liveMiles = 0.0;
-  String _displayTime = "00:00:00";
+  // The figures (today per app, the miles of the header). Null until the first
+  // read; a failed read keeps the last one.
+  DashboardSummary? _summary;
+  String? _summaryPeriod;
+  bool _wasTracking = false;
+
+  // The trip being recorded, app by app: the finished legs. At a switch the leg that just
+  // ended is added from what was on screen, then the server's own list replaces it.
+  List<_Leg> _legs = const [];
+  _Leg? _currentLeg;
+  String? _legsSession;
+  String? _legsSection;
+  bool _legsLoaded = false;
+  bool _legsLoading = false;
+  DateTime? _legsRetryAt;
+
+  // Pause and End shown by a tap on the clock (until the trip ends).
+  bool _controlsOpen = false;
+  // The buttons move on the screen when a trip starts or ends; the same ones go on.
+  final _controlsKey = GlobalKey();
 
   String? _selectedGigApp;
+  String? _modeOfSelection; // the way of working it belongs to (see _tripApp)
   // BUG FIX (irs_purpose nunca se guardaba): GigAppSelector ya soportaba un
   // callback dedicado (onCustomSelected) para Custom/Truck que entrega la
   // categoría IRS elegida en el bottom sheet, pero Dashboard nunca lo
@@ -90,37 +117,6 @@ class _DashboardScreenState extends State<DashboardScreen>
   Vehicle? _activeVehicle;
   bool _vehicleLoading = true;
   final VehicleService _vehicleService = VehicleService();
-
-  // ── NUEVO: historial reciente ──
-
-  // ── NUEVO: card Summary (total del día) ──
-  // BUG FIX (pedido explícito, batch de 4 bugs): NO reusa _recentSessions
-  // para este total -- esa lista trae `.limit(5)` (es solo la vista previa
-  // "Recent Trips"), así que sumarla subcontaría el total real de un día
-  // con más de 5 viajes. Este es un fetch propio, sin límite, mismo patrón
-  // que MileageDeductionBadge (trae solo total_miles/total_duration_seconds
-  // del período y suma en cliente).
-  double _todayMiles = 0.0;
-  int _todayDurationSec = 0;
-  bool _summaryLoading = true;
-
-  // ── NUEVO: total del MES calendario en curso, reemplaza MileageDeductionBadge
-  // (que era total del año) -- pedido explícito: "total miles de cada mes,
-  // no global". Mismo patrón que _todayMiles pero con el piso en el día 1
-  // del mes local en vez de la medianoche de hoy -- se resetea solo el
-  // día 1 de cada mes. Trae start_time (no solo total_miles/duration) igual
-  // que MileageDeductionBadge lo hacía para el año, porque el estimado IRS
-  // se calcula viaje por viaje (la tarifa cambia a mitad de año, ver
-  // irs_rates.dart) -- sumar millas primero y aplicar una tarifa única al
-  // total daría un estimado incorrecto para meses que cruzan el cambio de
-  // tarifa.
-  double _monthMiles = 0.0;
-  // Header (2026-10-09): miles closed this week / month / year (Profile).
-  double _headerMiles = 0.0;
-  String? _headerMilesLoadedFor;
-  int _monthDurationSec = 0;
-  double _monthDeduction = 0.0;
-  bool _monthLoading = true;
 
   // Auto-detect start/stop flash (explicit user request, 2026-09-08):
   // consumes TrackingController.autoFlashEvent ('start'/'end'), plays a
@@ -144,7 +140,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     TrackingController.segmentDiscarded.addListener(_onSegmentDiscarded);
   }
 
-  List<GlobalKey> get _dashboardTourKeys => [_tVehicle, _tApps, _tStart, _tMiles, _tBottom, _tReports, _tMenu];
+  List<GlobalKey> get _dashboardTourKeys => [_tVehicle, _tStart, _tApps, _tMiles, _tBottom, _tReports, _tMenu];
 
   // Once the screen has its data: the welcome sheet the first time, then the
   // dashboard tour. Never while a trip is being recorded.
@@ -163,7 +159,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     }
     if (!mounted) return;
-    final premium = context.read<AppState>().premiumEntitled;
+    final premium = context.read<AppState>().hasPlan;
     await ProductTour.run(context,
         id: premium ? TourIds.dashboard : TourIds.dashboardBasic, scope: _tour, keys: _dashboardTourKeys);
   }
@@ -221,7 +217,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     TrackingController.segmentDiscarded.value = null;
     final appState = context.read<AppState>();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${app.toUpperCase()}: ${appState.tr('trip_discarded_no_miles')}')),
+      SnackBar(content: Text('${appLabel(appState, app)}: ${appState.tr('trip_discarded_no_miles')}')),
     );
   }
 
@@ -259,7 +255,6 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   void _syncTrackingUiState() {
   final state = TrackingController.currentState;
-  final active = TrackingController.activeSection;
   final newGigApp = TrackingController.currentGigApp;
 
   // Real gap found (pedido explícito: confirmación visible en tiempo
@@ -281,9 +276,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       newGigApp != _selectedGigApp;
 
   setState(() {
-    trackingActive = state == TrackingState.running;
-    liveMiles = TrackingController.activeDistance;
-
     if (autoSwitchDetected) {
       _switchingFrom    = _selectedGigApp;
       _switchingTo      = newGigApp;
@@ -294,16 +286,102 @@ class _DashboardScreenState extends State<DashboardScreen>
       _selectedGigApp = newGigApp;
     }
 
-    if (active != null) {
-      _displayTime = _formatDuration(TrackingController.elapsedSectionDuration);
-    } else {
-      _displayTime = '00:00:00';
-      liveMiles = 0.0;
-    }
+    _syncLegs();
+    if (state == TrackingState.idle) _controlsOpen = false;
   });
+
+  // A trip just ended, by the button or by itself: its miles belong in today's figures.
+  final tracking = state != TrackingState.idle;
+  if (_wasTracking && !tracking) {
+    unawaited(_loadSummary());
+    // One General trip by hand does not turn Gig apps mode into General.
+    if (_selectedGigApp == 'custom' && context.read<AppState>().workMode == 'gig') {
+      setState(() {
+        _selectedGigApp = null;
+        _selectedIrsPurpose = null;
+      });
+    }
+  }
+  _wasTracking = tracking;
 
   if (autoSwitchDetected) _armSwitchBannerTimer();
 }
+
+  /// Keeps the finished legs of the current trip (see [_legs]).
+  void _syncLegs() {
+    final sessionId = TrackingController.activeSessionId;
+    final section = TrackingController.activeSection;
+    if (sessionId == null || section == null) {
+      _legs = const [];
+      _currentLeg = null;
+      _legsSession = null;
+      _legsSection = null;
+      return;
+    }
+    if (sessionId != _legsSession) {
+      _legsSession = sessionId;
+      _legs = const [];
+      _legsLoaded = false;
+      _legsRetryAt = null;
+    } else if (section.id != _legsSection) {
+      if (_currentLeg != null) _legs = [..._legs, _currentLeg!];
+      _legsLoaded = false;
+      _legsRetryAt = null;
+    }
+    _legsSection = section.id;
+    _currentLeg = (
+      app: section.gigApp,
+      miles: TrackingController.activeDistance,
+      time: TrackingController.elapsedSectionDuration,
+      purpose: section.gigApp == 'custom' ? section.irsPurpose : 'business',
+    );
+    if (!_legsLoaded && !_legsLoading && (_legsRetryAt == null || DateTime.now().isAfter(_legsRetryAt!))) {
+      unawaited(_loadLegs(sessionId, section.id));
+    }
+  }
+
+  Future<void> _loadLegs(String sessionId, String sectionId) async {
+    _legsLoading = true;
+    try {
+      final legs = await DashboardSummary.finishedLegs(sessionId);
+      if (!mounted || _legsSession != sessionId || _legsSection != sectionId) return;
+      setState(() {
+        _legs = [
+          for (final l in legs)
+            if (l.id != sectionId)
+              (
+                app: l.gigApp,
+                miles: l.totalMiles,
+                time: Duration(seconds: l.effectiveDurationSeconds),
+                purpose: l.gigApp == 'custom' ? l.irsPurpose : 'business',
+              ),
+        ];
+        _legsLoaded = true;
+      });
+    } catch (e) {
+      debugPrint('[Dashboard] trip legs not read: $e');
+      _legsRetryAt = DateTime.now().add(const Duration(seconds: 30)); // offline: try again
+    } finally {
+      _legsLoading = false;
+    }
+  }
+
+  LiveTrip? get _liveTrip {
+    final current = _currentLeg;
+    if (current == null || TrackingController.currentState == TrackingState.idle) return null;
+    final legs = [..._legs, current];
+    final known = legs.fold<double>(0, (a, l) => a + l.miles);
+    final now = DateTime.now();
+    return LiveTrip(
+      legs: milesPerApp([for (final l in legs) AppMiles(l.app, l.miles)]),
+      currentApp: current.app,
+      // Until the earlier legs are read (no signal), the phone's own total.
+      miles: _legsLoaded || known > TrackingController.tripDistance ? known : TrackingController.tripDistance,
+      elapsed: legs.fold(Duration.zero, (a, l) => a + l.time),
+      deduction: legs.fold<double>(0, (a, l) => a + l.miles * ratePerMileCentsForPurpose(l.purpose, now)) / 100,
+      paused: TrackingController.isPaused,
+    );
+  }
 
   // BUG FIX (irs_purpose): único punto que maneja selección de gig app,
   // tanto para apps normales (GigAppSelector.onAppSelected, sin purpose)
@@ -333,15 +411,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       // Idle (o pausado, aunque un tap en pausa ya se bloquea antes de
       // llegar acá -- ver GigAppSelector.isPaused): pura selección local,
       // no hay ningún RPC que confirmar.
-      final previousGigApp = _selectedGigApp;
       setState(() {
-        _switchingFrom      = previousGigApp;
-        _switchingTo        = appId;
-        _showSwitchBanner   = true;
         _selectedGigApp     = appId;
         _selectedIrsPurpose = irsPurpose;
       });
-      _armSwitchBannerTimer();
       return;
     }
 
@@ -388,7 +461,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       duration: const Duration(milliseconds: 500),
       opacity: _showSwitchBanner ? 1.0 : 0.0,
       child: Container(
-        margin: const EdgeInsets.only(top: 10),
+        margin: const EdgeInsets.only(bottom: 16),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: const Color(0xFF2E281F),
@@ -397,13 +470,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_switchingFrom?.toUpperCase() ?? "IDLE",
+            Text(_switchingFrom == null ? '' : appLabel(appState, _switchingFrom!),
                 style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 10),
               child: Icon(Icons.swap_horiz, color: Colors.blueAccent),
             ),
-            Text(_switchingTo?.toUpperCase() ?? "",
+            Text(_switchingTo == null ? '' : appLabel(appState, _switchingTo!),
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             const SizedBox(width: 10),
             Text(appState.tr('switched_label'),
@@ -414,165 +487,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  // Replaces the GigAppSelector carousel while idle + auto-detect is
-  // armed (see the call site's own comment). Reads
-  // AutoTripDetectionService's lastDetectedGigAppId directly -- no
-  // ValueListenableBuilder needed, this screen already rebuilds every
-  // second via _uiTimer/_syncTrackingUiState, the same existing cadence
-  // TrackingController.currentGigApp/isPaused are already read through
-  // a few lines above this call site.
-  Widget _buildAutoDetectStatusCard(AppState appState, bool isDark) {
-    final trackingState = TrackingController.currentState;
-    if (trackingState == TrackingState.idle) {
-      return _buildAutoDetectIdleCard(appState, isDark);
-    }
-    return _buildAutoDetectTrackingCard(appState, isDark, isPaused: trackingState == TrackingState.paused);
-  }
-
-  Widget _buildAutoDetectIdleCard(AppState appState, bool isDark) {
-    final cardBg = isDark ? const Color(0xFF1C1812) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF2E281F) : const Color(0xFFE3D9C4);
-    final textColor = isDark ? Colors.white : const Color(0xFF2E281F);
-    final subTextColor = isDark ? Colors.white54 : const Color(0xFF6B6250);
-    final primary = Theme.of(context).colorScheme.primary;
-
-    final detectedId = AutoTripDetectionService.instance.lastDetectedGigAppId;
-    final detectedApp = detectedId != null ? GigAppCatalog.byId(detectedId) : null;
-    final accent = detectedApp?.color ?? primary;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: kPageGutter, vertical: 18),
-      decoration: fullBleedCard(
-        color: cardBg,
-        border: borderColor,
-        accentBorder: detectedApp != null ? accent : null,
-        accentWidth: 2,
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: accent.withValues(alpha: 0.15), shape: BoxShape.circle),
-            child: Icon(detectedApp?.icon ?? Icons.auto_awesome_rounded, color: accent),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  detectedApp != null
-                      ? '${appState.tr('auto_detect_status_found_label')} ${detectedApp.name}'
-                      : appState.tr(appState.workMode == 'general'
-                          ? 'auto_detect_general_title'
-                          : 'auto_detect_status_listening'),
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: textColor),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  detectedApp != null
-                      ? appState.tr('auto_detect_status_found_subtitle')
-                      : appState.tr(appState.workMode == 'general'
-                          ? 'auto_detect_general_subtitle'
-                          : 'auto_detect_status_listening_subtitle'),
-                  style: TextStyle(fontSize: 12, color: subTextColor),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // Explicit user follow-up request: the carousel's OTHER job -- mid-trip
-  // app switching -- is now also auto-detect's responsibility while
-  // armed, so this replaces it here too instead of handing back to
-  // GigAppSelector. REVISED 2026-08-28: mid-trip switching is always
-  // silent now (no more "ask" mode/tappable suggestion, see
-  // AutoTripDetectionService._pollForMidTripSwitch) -- this card only
-  // ever quietly shows what's currently being tracked.
-  Widget _buildAutoDetectTrackingCard(AppState appState, bool isDark, {required bool isPaused}) {
-    final cardBg = isDark ? const Color(0xFF1C1812) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF2E281F) : const Color(0xFFE3D9C4);
-    final textColor = isDark ? Colors.white : const Color(0xFF2E281F);
-    final subTextColor = isDark ? Colors.white54 : const Color(0xFF6B6250);
-    final primary = Theme.of(context).colorScheme.primary;
-
-    final currentApp = TrackingController.currentGigApp != null
-        ? GigAppCatalog.byId(TrackingController.currentGigApp!)
-        : null;
-    final accent = currentApp?.color ?? primary;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: kPageGutter, vertical: 18),
-      decoration: fullBleedCard(color: cardBg, border: borderColor),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: accent.withValues(alpha: 0.15), shape: BoxShape.circle),
-            child: Icon(currentApp?.icon ?? Icons.auto_awesome_rounded, color: accent),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${appState.tr('auto_detect_tracking_with_label')} ${currentApp?.name ?? ''}',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: textColor),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  appState.tr(isPaused ? 'auto_detect_tracking_paused_subtitle' : 'auto_detect_tracking_subtitle'),
-                  style: TextStyle(fontSize: 12, color: subTextColor),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatDuration(Duration d) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    return "${two(d.inHours)}:${two(d.inMinutes.remainder(60))}:${two(d.inSeconds.remainder(60))}";
-  }
-
-  String _formatDurationFromSeconds(int seconds) {
-    return _formatDuration(Duration(seconds: seconds));
-  }
-
   // BUG FIX (pedido explícito): saludo del AppBar, hora local del
   // dispositivo (misma fuente que ya usa RECENT TRIPS para el corte de
   // medianoche, no UTC). firstName puede ser null (perfil sin nombre
   // cargado) -- en ese caso el saludo se muestra solo, sin nombre vacío.
-  bool get _isDaytime {
-    final hour = DateTime.now().hour;
-    return hour >= 6 && hour < 19;
-  }
-
-  String _buildGreeting(AppState appState) {
-    final hour = DateTime.now().hour;
-    final String greetingKey;
-    if (hour >= 5 && hour < 12) {
-      greetingKey = 'greeting_morning';
-    } else if (hour >= 12 && hour < 19) {
-      greetingKey = 'greeting_afternoon';
-    } else {
-      greetingKey = 'greeting_evening';
-    }
-    final greeting = appState.tr(greetingKey);
-    final firstName = appState.firstName;
-    return (firstName != null && firstName.trim().isNotEmpty)
-        ? '$greeting, $firstName'
-        : greeting;
-  }
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -600,6 +518,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
       unawaited(PermissionReportService.reportIfNeeded());
       await _loadActiveVehicle();
+      unawaited(_loadSummary()); // a new day, or a trip that ended in the background
       _syncTrackingUiState();
       _askPurposeIfNeeded();
       _armDetection();
@@ -648,9 +567,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     // another, and each is a separate server request.
     await Future.wait<void>([
       TrackingController.initializeOrRecover(),
-      _loadTodaySummary(),
-      _loadMonthSummary(),
-      _loadHeaderMiles(),
+      _loadSummary(),
     ]);
     // How long the dashboard's own data took, from the moment it opened: the old
     // 'dashboard ready' mark counted from the start of the process, so a process
@@ -695,124 +612,14 @@ class _DashboardScreenState extends State<DashboardScreen>
     unawaited(AutoTripDetectionService.ensureArmed(context, context.read<AppState>()));
   }
 
-  // ── NUEVO: total del día para la card Summary ──
-  Future<void> _loadTodaySummary() async {
-    try {
-      final user = _supabase.auth.currentUser;
-      if (user == null) {
-        if (mounted) setState(() => _summaryLoading = false);
-        return;
-      }
-
-      final nowLocal = DateTime.now();
-      final todayMidnightLocal =
-          DateTime(nowLocal.year, nowLocal.month, nowLocal.day, 0, 0, 0);
-      final windowStartUtc = todayMidnightLocal.toUtc();
-
-      final rows = await _supabase
-          .from('sessions')
-          .select('total_miles, total_duration_seconds')
-          .eq('user_id', user.id)
-          // Personal trips only: fleet trips live in ControlMiles Fleet.
-          .isFilter('organization_id', null)
-          .eq('is_closed', true)
-          .gte('start_time', windowStartUtc.toIso8601String());
-
-      final list = List<Map<String, dynamic>>.from(rows);
-      final miles = list.fold<double>(
-          0.0, (acc, r) => acc + ((r['total_miles'] as num?)?.toDouble() ?? 0.0));
-      final durationSec = list.fold<int>(
-          0, (acc, r) => acc + ((r['total_duration_seconds'] as int?) ?? 0));
-
-      if (mounted) {
-        setState(() {
-          _todayMiles = miles;
-          _todayDurationSec = durationSec;
-          _summaryLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint("[ControlMiles Today Summary Load Error] $e");
-      if (mounted) setState(() => _summaryLoading = false);
-    }
-  }
-
-  // Header (2026-10-09): miles so far this week (Monday 00:00), month or year,
-  // local time -- the period is chosen in Profile.
-  Future<void> _loadHeaderMiles() async {
+  Future<void> _loadSummary() async {
     final period = context.read<AppState>().headerMilesPeriod;
-    _headerMilesLoadedFor = period;
+    _summaryPeriod = period;
     try {
-      final user = _supabase.auth.currentUser;
-      if (user == null) return;
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-      final from = switch (period) {
-        'month' => DateTime(now.year, now.month, 1),
-        'year' => DateTime(now.year, 1, 1),
-        _ => today.subtract(Duration(days: now.weekday - 1)),
-      };
-      final rows = await _supabase
-          .from('sessions')
-          .select('total_miles')
-          .eq('user_id', user.id)
-          // Personal trips only: fleet trips live in ControlMiles Fleet.
-          .isFilter('organization_id', null)
-          .eq('is_closed', true)
-          .gte('start_time', from.toUtc().toIso8601String());
-      final miles = List<Map<String, dynamic>>.from(rows)
-          .fold<double>(0.0, (acc, r) => acc + ((r['total_miles'] as num?)?.toDouble() ?? 0.0));
-      if (mounted) setState(() => _headerMiles = miles);
+      final summary = await DashboardSummary.load(period);
+      if (mounted && period == _summaryPeriod) setState(() => _summary = summary);
     } catch (e) {
-      debugPrint("[ControlMiles Header Miles Load Error] $e");
-    }
-  }
-
-  // ── NUEVO: total del mes calendario en curso para la card Summary ──
-  Future<void> _loadMonthSummary() async {
-    try {
-      final user = _supabase.auth.currentUser;
-      if (user == null) {
-        if (mounted) setState(() => _monthLoading = false);
-        return;
-      }
-
-      final nowLocal = DateTime.now();
-      final monthStartLocal = DateTime(nowLocal.year, nowLocal.month, 1);
-      final windowStartUtc = monthStartLocal.toUtc();
-
-      final rows = await _supabase
-          .from('sessions')
-          .select('total_miles, total_duration_seconds, start_time')
-          .eq('user_id', user.id)
-          // Personal trips only: fleet trips live in ControlMiles Fleet.
-          .isFilter('organization_id', null)
-          .eq('is_closed', true)
-          .gte('start_time', windowStartUtc.toIso8601String());
-
-      final list = List<Map<String, dynamic>>.from(rows);
-      double milesSum = 0.0;
-      int durationSum = 0;
-      double deductionSum = 0.0;
-      for (final r in list) {
-        final miles = (r['total_miles'] as num?)?.toDouble() ?? 0.0;
-        final startTime = DateTime.tryParse(r['start_time'] as String? ?? '');
-        milesSum += miles;
-        durationSum += (r['total_duration_seconds'] as int?) ?? 0;
-        deductionSum += calculateIrsDeductionEstimate(miles, startTime ?? nowLocal);
-      }
-
-      if (mounted) {
-        setState(() {
-          _monthMiles = milesSum;
-          _monthDurationSec = durationSum;
-          _monthDeduction = deductionSum;
-          _monthLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint("[ControlMiles Month Summary Load Error] $e");
-      if (mounted) setState(() => _monthLoading = false);
+      debugPrint('[Dashboard] figures not read: $e');
     }
   }
 
@@ -846,580 +653,23 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (mounted) setState(() => _vehicleLoading = false);
     }
   }
-  // BUG FIX (pedido explícito): _addVehicle/_showAddVehicleSheet/
-  // _buildVehicleField eliminados — el alta/edición/borrado de vehículo
-  // vive únicamente en ProfileScreen (VehicleService como única fuente de
-  // verdad). Dashboard solo muestra el vehículo activo y navega a Profile
-  // para cualquier cambio (ver _buildVehicleCard).
 
+  // ── actions ─────────────────────────────────────────────────────────────
 
-  // ── NUEVO: widget de historial reciente ──
-  Widget _buildSummarySection(AppState appState, bool isDark) {
-    final cardBg     = isDark ? const Color(0xFF1C1812) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF2E281F) : const Color(0xFFE3D9C4);
-    final labelColor  = isDark ? Colors.white38 : const Color(0xFFA39A86);
-    final textColor   = isDark ? Colors.white : const Color(0xFF2E281F);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // ── NUEVO: card Summary (total del día, pedido explícito) ──
-        _buildSummaryCard(appState, cardBg, borderColor, labelColor, textColor),
-      ],
-    );
+  /// Opens a page and, back here, reads the figures again: trips may have changed.
+  Future<void> _open(String route) async {
+    await Navigator.pushNamed(context, route);
+    if (mounted) unawaited(_loadSummary());
   }
 
-  // ── NUEVO: card Summary (pedido explícito, batch de 4 bugs) ──
-  // BUG FIX (pedido explícito): reemplaza tanto el MileageDeductionBadge
-  // (millas del año + estimado IRS, ver git history) como la versión previa
-  // de esta card (solo hoy) -- ahora clona el layout de dos columnas de
-  // Reports (_buildSummaryCard en reports_screen.dart): TOTAL MILES a la
-  // izquierda y TODAY a la derecha, separados por un VerticalDivider. La
-  // diferencia con Reports es la columna izquierda: ahí es _periodTotalMiles
-  // (el rango de fechas que el usuario elija, por defecto ~12 meses); acá es
-  // el MES CALENDARIO en curso (_monthMiles, ver _loadMonthSummary), fijo,
-  // sin selector -- pedido explícito ("total miles de cada mes, no
-  // global"). TODAY sigue igual (_todayMiles/_todayDurationSec, se resetea
-  // a las 12am). Se agrega una 3ra fila con el estimado de deducción IRS
-  // del mes (_monthDeduction), con el mismo disclaimer-detrás-de-un-tap que
-  // tenía MileageDeductionBadge.
-  Widget _buildSummaryCard(AppState appState, Color cardBg, Color borderColor,
-      Color labelColor, Color textColor) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    String fmtMiles(double miles) {
-      final display = appState.useMetricSystem
-          ? (miles * 1.60934).toStringAsFixed(2)
-          : miles.toStringAsFixed(2);
-      final unit = appState.useMetricSystem
-          ? appState.tr('kilometer_short')
-          : appState.tr('mile_short');
-      return '$display $unit';
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: fullBleedCard(color: cardBg, border: borderColor),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // The day-by-day trip list is gone from here (2026-11-06): it lives in My Trips.
-          CmCardHeader(
-            title: appState.tr('summary'),
-          ),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(kPageGutter, 12, 8, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // This column is the current month (_monthMiles); it said
-                        // "TOTAL MILES" and read like the header's total (2026-10-09).
-                        Text(appState.tr('this_month').toUpperCase(),
-                            style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.6,
-                                color: labelColor)),
-                        const SizedBox(height: 8),
-                        _monthLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  _buildSessionInfoChip(
-                                    icon: Icons.speed_rounded,
-                                    value: fmtMiles(_monthMiles),
-                                    isDark: isDark,
-                                  ),
-                                  _buildSessionInfoChip(
-                                    icon: Icons.timer_outlined,
-                                    value: _formatDurationFromSeconds(_monthDurationSec),
-                                    isDark: isDark,
-                                  ),
-                                ],
-                              ),
-                      ],
-                    ),
-                  ),
-                ),
-                VerticalDivider(width: 1, thickness: 1, color: borderColor),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 12, kPageGutter, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(appState.tr('today').toUpperCase(),
-                            style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.6,
-                                color: labelColor)),
-                        const SizedBox(height: 8),
-                        _summaryLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  _buildSessionInfoChip(
-                                    icon: Icons.speed_rounded,
-                                    value: fmtMiles(_todayMiles),
-                                    isDark: isDark,
-                                  ),
-                                  _buildSessionInfoChip(
-                                    icon: Icons.timer_outlined,
-                                    value: _formatDurationFromSeconds(_todayDurationSec),
-                                    isDark: isDark,
-                                  ),
-                                ],
-                              ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (!_monthLoading) ...[
-            Divider(height: 1, color: borderColor),
-            InkWell(
-              onTap: () => _showIrsEstimateDisclaimer(appState),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(kPageGutter, 10, kPageGutter, 12),
-                child: Row(
-                  children: [
-                    const Icon(Icons.info_outline_rounded, size: 14, color: Colors.blue),
-                    const SizedBox(width: 8),
-                    Text(
-                      '≈\$${_monthDeduction.toStringAsFixed(0)} '
-                      '${appState.tr('year_miles_deduction_estimate')}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.blue,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  // Mismo disclaimer que tenía MileageDeductionBadge (ahora eliminado del
-  // Dashboard) -- el estimado en dólares nunca debe leerse como la
-  // deducción oficial del IRS, así que el detalle completo (qué tarifa se
-  // usa, que ControlMiles no es el IRS ni está afiliado) vive detrás de
-  // este tap, nunca impreso en la card en sí.
-  void _showIrsEstimateDisclaimer(AppState appState) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(appState.tr('irs_estimate_title')),
-        content: Text(appState.tr('irs_estimate_disclaimer')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(appState.tr('ok')),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSessionInfoChip({
-    required IconData icon,
-    required String value,
-    required bool isDark,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2E281F) : const Color(0xFFF3ECDF),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(width: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Color get borderColor {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return isDark ? const Color(0xFF2E281F) : const Color(0xFFE3D9C4);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final appState  = Provider.of<AppState>(context);
-    final isDark    = Theme.of(context).brightness == Brightness.dark;
-    final scaffoldBg = isDark ? const Color(0xFF12100C) : const Color(0xFFFAF6EE);
-
-    final displayValue = appState.useMetricSystem
-        ? (liveMiles * 1.60934).toStringAsFixed(2)
-        : liveMiles.toStringAsFixed(2);
-    final unitLabel = appState.useMetricSystem
-        ? appState.tr('kilometer_short')
-        : appState.tr('mile_short');
-
-    if (loading) return BrandSplash(tagline: appState.tr('splash_tagline'));
-    if (!_tourChecked && !_vehicleLoading) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartTour());
-    }
-    if (_headerMilesLoadedFor != null && _headerMilesLoadedFor != appState.headerMilesPeriod) {
-      _headerMilesLoadedFor = appState.headerMilesPeriod;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _loadHeaderMiles());
-    }
-
-    return Scaffold(
-      backgroundColor: scaffoldBg,
-      bottomNavigationBar: _buildBottomButtons(isDark, appState),
-      // Brand-blue header with a rounded bottom (warm palette, 2026-10-09).
-      // Header, option B (owner's pick, 2026-10-09): the app's warm brown
-      // with a rounded bottom; the time-of-day greeting with a sun or moon,
-      // and this week's miles big, in a serif like the website.
-      appBar: AppBar(
-        backgroundColor: isDark ? const Color(0xFF3D352A) : const Color(0xFF2E281F),
-        foregroundColor: const Color(0xFFFAF6EE),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(bottom: Radius.circular(22))),
-        titleSpacing: 16,
-        automaticallyImplyLeading: false,
-        title: Row(
-          children: [
-            Icon(_isDaytime ? Icons.wb_sunny_rounded : Icons.nightlight_round,
-                size: 20, color: _isDaytime ? const Color(0xFFF2B48C) : const Color(0xFFC9BFA9)),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                _buildGreeting(appState),
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFFFAF6EE)),
-              ),
-            ),
-          ],
-        ),
-        // Miles on the right, level with the greeting (owner's request,
-        // 2026-10-09): value in a serif, the period underneath.
-        actions: [
-          // Soft divider between the greeting and the miles: a hairline in
-          // faint cream that fades out at both ends (2026-10-09).
-          Container(
-            width: 1,
-            height: 40,
-            margin: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  const Color(0xFFFAF6EE).withValues(alpha: 0),
-                  const Color(0xFFFAF6EE).withValues(alpha: 0.35),
-                  const Color(0xFFFAF6EE).withValues(alpha: 0),
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: kPageGutter),
-            child: TourTarget(
-              showcaseKey: _tMiles,
-              scope: _tour,
-              step: 4,
-              total: 7,
-              titleKey: 'ptour_miles_title',
-              bodyKey: 'ptour_miles_body',
-              radius: const BorderRadius.all(Radius.circular(10)),
-              child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '${appState.useMetricSystem ? (_headerMiles * 1.60934).toStringAsFixed(1) : _headerMiles.toStringAsFixed(1)} '
-                  '${appState.useMetricSystem ? appState.tr('kilometer_short') : appState.tr('mile_short')}',
-                  style: const TextStyle(
-                      fontFamily: 'serif', fontSize: 20, fontWeight: FontWeight.w600, color: Color(0xFFFAF6EE)),
-                ),
-                Text(
-                    appState
-                        .tr(switch (appState.headerMilesPeriod) {
-                          'month' => 'this_month',
-                          'year' => 'this_year',
-                          _ => 'this_week',
-                        })
-                        .toLowerCase(),
-                    style: const TextStyle(fontSize: 11, color: Color(0xFFC9BFA9))),
-              ],
-            ),
-            ),
-          ),
-        ],
-        toolbarHeight: 72,
-      ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          await _initDashboard();
-          await _loadActiveVehicle();
-        },
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          // Full-width rows (2026-10-01): no side margin here -- cards span
-          // edge to edge; non-card elements get Gutter() instead.
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              const SizedBox(height: 10),
-
-              Gutter(child: _buildSwitchAppBanner()),
-
-              const SizedBox(height: 20),
-
-              // BUG FIX (pedido explícito, "una misma card"): Vehicle y las
-              // estadísticas del viaje actual (millas + duración en vivo)
-              // vivían en dos cards separadas (esta + _buildStatsBox, ver
-              // git history) -- ahora son UNA sola card, mismo patrón visual
-              // que el resto del Dashboard (header + Divider + contenido).
-              // El total mensual que antes vivía en MileageDeductionBadge
-              // (año completo, ya eliminado) ahora vive en la card Summary
-              // más abajo, no acá -- ver _buildSummaryCard.
-              // Tracking card (2026-10-01, explicit user request): vehicle,
-              // map, miles/duration and START live together in ONE card --
-              // START used to be the big round button under the gig-app
-              // carousel. The auto-detect start/stop flash now plays over
-              // this card, where the trip state is shown.
-              _vehicleLoading
-                  ? const CircularProgressIndicator()
-                  : Stack(
-                      children: [
-                        // Light blue (2026-10-09, trial): the tracking card
-                        // stands out from the white cards.
-                        TourTarget(
-                          showcaseKey: _tVehicle,
-                          scope: _tour,
-                          step: 1,
-                          total: 7,
-                          titleKey: 'ptour_vehicle_title',
-                          bodyKey: 'ptour_vehicle_body',
-                          radius: BorderRadius.zero,
-                          child: _buildVehicleCard(
-                          appState: appState,
-                          isDark: isDark,
-                          cardBg: isDark ? const Color(0xFF15222C) : const Color(0xFFE6F0F8),
-                          borderColor: isDark ? const Color(0xFF22384A) : const Color(0xFFBDD6EA),
-                          tripMilesValue: displayValue,
-                          tripMilesUnit: unitLabel,
-                          trackingRow: TourTarget(
-                showcaseKey: _tStart,
-                scope: _tour,
-                step: 3,
-                total: 7,
-                titleKey: appState.premiumEntitled && appState.autoDetectEnabled ? 'ptour_auto_title' : 'ptour_start_title',
-                bodyKey: appState.premiumEntitled
-                    ? (appState.autoDetectEnabled ? 'ptour_start_body_auto' : 'ptour_start_body')
-                    : 'ptour_start_body_basic',
-                child: TrackingActionButton(
-                compact: true,
-                selectedGigApp: _selectedGigApp,
-                selectedIrsPurpose: _selectedIrsPurpose,
-                // BUG FIX (dashboard no se refrescaba tras terminar un
-                // viaje): antes solo se recargaba en initState() o
-                // pull-to-refresh manual. También recarga el total del día
-                // (card Summary) -- terminar un viaje lo cambia.
-                onTripEnded: () {
-                  _loadTodaySummary();
-                  _loadMonthSummary();
-                  _maybeFirstTripTip();
-                },
-                // Simple mode (2026-12-05): the Start button always works without
-                // Premium, up to SimpleMode.monthlyTrips trips a month; past that a
-                // dialog points to Premium. The server enforces the same limit
-                // (SIMPLE_MODE_TRIP_LIMIT); this only says it before the trip starts.
-                canStart: () async {
-                      if (appState.isSimpleMode && await _simpleModeLimitReached(appState)) {
-                        if (!context.mounted) return false;
-                        await showDialog(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: Text(appState.tr('simple_mode_trip_limit_title')),
-                            content: Text(appState.tr('simple_mode_trip_limit_body')),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx),
-                                child: Text(appState.tr('cancel')),
-                              ),
-                              FilledButton(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  Navigator.pushNamed(context, AppRoutes.subscription);
-                                },
-                                child: Text(appState.tr('upgrade_plan')),
-                              ),
-                            ],
-                          ),
-                        );
-                        return false;
-                      }
-                      return _ensureStartPermissions(appState);
-                    },
-                // No cannotStartMessage here on purpose -- the dialog above
-                // already tells the full story with a real upgrade CTA;
-                // TrackingActionButton would otherwise ALSO show a plain
-                // red snackbar right after the dialog closes (canStart
-                // resolving false triggers that path regardless), which
-                // would just be a redundant second message stacked on top.
-              ),
-              ),
-                        ),
-                        ),
-                  // Auto-detect start/stop flash (2026-09-08): a full-bleed,
-                  // non-interactive colored fade over the tracking card --
-                  // independent of the button's own running/idle color.
-                  // IgnorePointer so it never blocks taps beneath it; AnimatedOpacity (not AnimatedContainer) since only
-                  // opacity changes here, color is set once per flash.
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 250),
-                        opacity: _autoFlashColor == null ? 0.0 : 0.25,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: _autoFlashColor ?? Colors.transparent,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                      ],
-                    ),
-
-              const SizedBox(height: 30),
-
-              // Explicit user request (2026-08-27): a more discoverable
-              // entry point for auto-detect, right where the carousel/
-              // status card already lives -- replaces the small circular
-              // toggle that used to live in TrackingActionButton. Only
-              // shown at idle (Gig-only, same scope the drawer's removed
-              // version had) -- once running, the mode is already
-              // committed for that trip.
-              //
-              // BUG FIX (explicit user requirement, 2026-09-04): this
-              // button was visible to EVERY gig user regardless of tier --
-              // Basic/Free could see and tap it, only to hit
-              // AutoDetectAppsButton._activate()'s premium-locked dialog.
-              // "Basic solo debe ver el carrusel, Premium añade Auto
-              // Detection" -- the entry point itself is now Premium-only,
-              // not just what happens after tapping it. Basic/Free always
-              // fall through to the plain GigAppSelector carousel below,
-              // same as if auto-detect were simply off.
-              // 2026-11-05: the activation slider is gone. Premium accounts
-              // keep automatic detection on by themselves (see
-              // AutoTripDetectionService.ensureArmed); Settings has the switch.
-
-              // Explicit user request: the carousel must NEVER reappear
-              // while auto-detect is armed, in ANY trip state -- it was
-              // flagged as inconsistent that it came back once a
-              // detected trip started tracking. Auto-detect now owns
-              // gig-app selection for the whole trip lifecycle (start AND
-              // mid-trip switching, see AutoTripDetectionService's own
-              // _pollForMidTripSwitch), so the status card stays up
-              // throughout instead of handing back to the manual
-              // carousel.
-              const GpsIssueBanner(),
-
-              TourTarget(
-                showcaseKey: _tApps,
-                scope: _tour,
-                step: 2,
-                total: 7,
-                titleKey: appState.workMode == 'general' ? 'ptour_general_title' : 'ptour_apps_title',
-                bodyKey: appState.workMode == 'general'
-                    ? (appState.premiumEntitled ? 'ptour_general_body' : 'ptour_general_body_basic')
-                    : 'ptour_apps_body',
-                radius: BorderRadius.zero,
-                // The carousel stays even while detection is on, so a trip can
-                // still be started by hand; the status card says it is awake.
-                child: Column(
-                  children: [
-                    // Premium only; Basic keeps the screen exactly as it was.
-                    if (appState.premiumEntitled && TrackingController.currentState == TrackingState.idle) ...[
-                      const WorkModeBar(),
-                      const SizedBox(height: 10),
-                    ],
-                    // Only while waiting: during a trip the tracking card above already
-                    // says what is recording, so this one would just repeat it.
-                    if (appState.autoDetectEnabled && TrackingController.currentState == TrackingState.idle) ...[
-                      _buildAutoDetectStatusCard(appState, isDark),
-                      const SizedBox(height: 12),
-                    ],
-                    GigAppSelector(
-                      selectedGigApp: _selectedGigApp,
-                      activeGigApp: TrackingController.currentGigApp,
-                      isPaused: TrackingController.isPaused,
-                      onAppSelected: (appId) => _handleAppSelection(appId),
-                      onCustomSelected: (appId, irsPurpose) =>
-                          _handleAppSelection(appId, irsPurpose: irsPurpose),
-                    ),
-                  ],
-                ),
-              ),
-
-              // (The "TRACKING ACTIVE: APP" chip lived here -- the tracking
-              // card's status line shows the same thing now.)
-
-              // More room between the carousel and Recent trips (2026-10-09).
-              const SizedBox(height: 46),
-
-              // ── NUEVO: historial reciente debajo del botón ──
-              _buildSummarySection(appState, isDark),
-
-              const SizedBox(height: 30),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // BUG FIX (pedido explícito): antes el ícono de lápiz no tenía onTap (era
-  // decorativo, no hacía nada) y "add_vehicle" abría un formulario propio
-  // de Dashboard duplicado del de Profile. La gestión de vehículo se movió
-  // de Profile a su propia pantalla (VehicleScreen) — toda la tarjeta
-  // navega ahí, y al volver se refresca el vehículo activo en tiempo real
-  // (por si se agregó, archivó o cambió cuál está activo).
-  void _openTripRouteMap() {
-    Navigator.push(
+  Future<void> _openMenu() async {
+    await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const TripRouteMapScreen()),
+      MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AppMenuScreen()),
     );
+    if (!mounted) return;
+    unawaited(_loadSummary());
+    unawaited(_loadActiveVehicle());
   }
 
   Future<void> _goToVehicleProfile() async {
@@ -1427,334 +677,287 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (mounted) _loadActiveVehicle();
   }
 
-  Widget _buildVehicleCard({
-    required AppState appState,
-    required bool isDark,
-    required Color cardBg,
-    required Color borderColor,
-    required String tripMilesValue,
-    required String tripMilesUnit,
-    required Widget trackingRow,
-  }) {
-    // BUG FIX (pedido explícito, "Full-width Divider"): la card de vehículo
-    // no tenía separación entre título y contenido -- ahora sigue el mismo
-    // patrón que las demás cards del Dashboard: header (ícono + label) +
-    // Divider de borde a borde + contenido.
-    // BUG FIX (build error, olvido al escribir el header): 'labelColor' no
-    // es un campo de la clase -- cada método que lo usa lo calcula local a
-    // partir de isDark (mismo criterio que _buildSummarySection).
-    final labelColor = isDark ? Colors.white38 : const Color(0xFFA39A86);
-    final textColor = isDark ? Colors.white : const Color(0xFF2E281F);
+  void _openLiveRoute() =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const TripRouteMapScreen()));
 
-    // BUG FIX (pedido explícito, "una misma card"): millas + duración del
-    // viaje EN VIVO (antes su propia card gradiente, _buildStatsBox) ahora
-    // viven como sección final de esta misma card, con los colores propios
-    // del tema (no el blanco fijo que tenía sentido sobre el gradiente
-    // azul) -- reusa _buildStatHalf con textColor/labelColor explícitos.
-    final tripStatsSection = Column(
-      children: [
-        Divider(height: 1, color: borderColor),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            children: [
-              Expanded(
-                child: _buildStatHalf(tripMilesValue, tripMilesUnit,
-                    Icons.speed, textColor, labelColor),
-              ),
-              Container(width: 1, height: 40, color: borderColor),
-              Expanded(
-                child: _buildStatHalf(_displayTime, appState.tr('duration'),
-                    Icons.timer, textColor, labelColor),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+  /// The gig apps (and, while waiting, General or Gig apps): which one the next trip, or
+  /// the rest of this one, is for.
+  Future<void> _openAppSheet() async {
+    if (TrackingController.isPaused) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.read<AppState>().tr('resume_to_switch_app'))),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) {
+        final appState = sheet.watch<AppState>();
+        void pick(String app, [String? purpose]) {
+          Navigator.pop(sheet);
+          _handleAppSelection(app, irsPurpose: purpose);
+        }
 
-    final trackingSection = Column(
-      children: [
-        Divider(height: 1, color: borderColor),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(kPageGutter, 14, kPageGutter, 14),
-          child: trackingRow,
-        ),
-      ],
-    );
-
-    final headerRow = CmCardHeader(title: appState.tr('vehicle'));
-
-    // BUG FIX (silencioso, reportado por el usuario): antes TODA la card
-    // estaba envuelta en un InkWell que navegaba a VehicleScreen, así que
-    // tocar el timer, las millas o el mapa también abría el menú de vehículo.
-    // Ahora la navegación vive SOLO en la zona de vehículo (aquí, la fila
-    // "agregar vehículo"); las estadísticas del viaje y el mapa no reaccionan.
-    if (_activeVehicle == null) {
-      return Container(
-        width: double.infinity,
-        decoration: fullBleedCard(color: cardBg, border: borderColor),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            headerRow,
-            InkWell(
-              onTap: _goToVehicleProfile,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(kPageGutter, 12, kPageGutter, 14),
-                child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(appState.tr('add_vehicle_prompt')),
-                          ),
-                          TextButton(
-                            onPressed: _goToVehicleProfile,
-                            child: Text(appState.tr('add_vehicle').toUpperCase()),
-                          ),
-                        ],
-                      ),
-              ),
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // With automatic trips (Basic or Premium); Simple mode does not show it.
+                if (appState.hasPlan && TrackingController.currentState == TrackingState.idle) ...[
+                  const Gutter(child: WorkModeBar()),
+                  const SizedBox(height: 12),
+                ],
+                GigAppSelector(
+                  selectedGigApp: _tripApp(appState),
+                  activeGigApp: TrackingController.currentGigApp,
+                  onAppSelected: pick,
+                  onCustomSelected: pick,
+                ),
+                const SizedBox(height: 12),
+              ],
             ),
-            tripStatsSection,
-            trackingSection,
+          ),
+        );
+      },
+    );
+  }
+
+  /// The app a trip started by hand is for. Someone who works in General mode has only
+  /// one answer, so it is not asked; what the trip was for is asked when it ends.
+  ///
+  /// What was picked (or recorded) in one way of working does not follow the driver into
+  /// the other: after a General trip the button went on saying General in Gig apps mode,
+  /// and Start would have made one more General trip.
+  String? _tripApp(AppState s) {
+    final mode = s.workMode;
+    if (_modeOfSelection != mode) {
+      if (TrackingController.currentState == TrackingState.idle) {
+        _selectedGigApp = null;
+        _selectedIrsPurpose = null;
+      }
+      _modeOfSelection = mode;
+    }
+    return _selectedGigApp ?? (mode == 'general' ? 'custom' : null);
+  }
+
+  /// Before a trip starts by hand. False stops it, after saying why.
+  Future<bool> _canStartTrip(AppState appState) async {
+    // One phone at a time: when another one is in use its screen (ActiveDeviceGate)
+    // comes up by itself.
+    final device = await ActiveDeviceService.check();
+    if (device != null && !device.active) return false;
+    if (device != null && device.tripElsewhere) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(appState.tr('other_device_trip'))));
+      }
+      return false;
+    }
+    // Simple mode (2026-12-05): Start always works without a plan, up to
+    // SimpleMode.monthlyTrips trips a month; past that a dialog points to the plans. The
+    // server enforces the same limit (SIMPLE_MODE_TRIP_LIMIT); this only says it before.
+    if (appState.isSimpleMode && await _simpleModeLimitReached(appState)) {
+      if (!mounted) return false;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(appState.tr('simple_mode_trip_limit_title')),
+          content: Text(appState.tr('simple_mode_trip_limit_body')),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(appState.tr('cancel')),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.pushNamed(context, AppRoutes.subscription);
+              },
+              child: Text(appState.tr('upgrade_plan')),
+            ),
           ],
         ),
       );
+      return false;
     }
+    return _ensureStartPermissions(appState);
+  }
 
-    // Sin InkWell exterior: solo el bloque de vehículo (más abajo) navega.
-    // Tracking card (2026-10-01, explicit user request): no "VEHICLE"
-    // header row, and the vehicle block is a narrow column (icon over name)
-    // so the map gets most of the width and more height. Tapping the map or
-    // its expand button opens TripRouteMapScreen (active trip's route).
-    return Container(
-      width: double.infinity,
-      decoration: fullBleedCard(color: cardBg, border: borderColor),
-      child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(kPageGutter, 14, kPageGutter, 14),
-              child: SizedBox(
-                height: 132,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: 92,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: _goToVehicleProfile,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(9),
-                              decoration: BoxDecoration(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  shape: BoxShape.circle),
-                              child: const Icon(Icons.directions_car_filled_rounded,
-                                  color: Colors.white, size: 22),
-                            ),
-                            const SizedBox(height: 10),
-                            // Marca del vehículo activo (ej. Toyota, Nissan) + modelo.
-                            Text(
-                              _activeVehicle!.displayName,
-                              style: TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.w900, color: textColor),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    appState.tr('vehicle'),
-                                    style: TextStyle(fontSize: 11, color: labelColor),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                Icon(Icons.keyboard_arrow_down_rounded,
-                                      size: 18, color: labelColor),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    // El thumbnail arranca su PROPIO stream de Geolocator
-                    // (ver driver_live_map_view.dart), visible sin viaje.
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: Container(
-                                decoration: BoxDecoration(border: Border.all(color: borderColor)),
-                                child: const DriverLiveMapView(compact: true),
-                              ),
-                            ),
-                            // Only the expand button opens the big map
-                            // (explicit user request, 2026-10-01: an
-                            // accidental tap on the map must do nothing).
-                            // This layer just swallows taps on the map.
-                            Positioned.fill(
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {},
-                              ),
-                            ),
-                            Positioned(
-                              right: 8,
-                              bottom: 8,
-                              child: Material(
-                                color: isDark ? const Color(0xE60F172A) : const Color(0xE6FFFFFF),
-                                shape: const CircleBorder(),
-                                elevation: 2,
-                                child: IconButton(
-                                  tooltip: appState.tr('trip_route'),
-                                  visualDensity: VisualDensity.compact,
-                                  icon: Icon(Icons.open_in_full_rounded,
-                                      size: 18, color: Theme.of(context).colorScheme.primary),
-                                  onPressed: _openTripRouteMap,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+  // ── build ───────────────────────────────────────────────────────────────
+
+  static const _tourTotal = 7;
+
+  Widget _tourSpot(AppState s, DashboardSpot spot, Widget child) {
+    final general = s.workMode == 'general';
+    final (key, step, title, body, radius) = switch (spot) {
+      DashboardSpot.vehicle => (_tVehicle, 1, 'ptour_vehicle_title', 'ptour_vehicle_body', 30.0),
+      DashboardSpot.ring => (
+          _tStart,
+          2,
+          s.hasPlan && s.autoDetectEnabled ? 'ptour_auto_title' : 'ptour_start_title',
+          s.hasPlan ? (s.autoDetectEnabled ? 'ptour_start_body_auto' : 'ptour_start_body') : 'ptour_start_body_basic',
+          200.0
+        ),
+      DashboardSpot.app => (
+          _tApps,
+          3,
+          general ? 'ptour_general_title' : 'ptour_apps_title',
+          general ? (s.hasPlan ? 'ptour_general_body' : 'ptour_general_body_basic') : 'ptour_apps_body',
+          30.0
+        ),
+    };
+    return TourTarget(
+      showcaseKey: key,
+      scope: _tour,
+      step: step,
+      total: _tourTotal,
+      titleKey: title,
+      bodyKey: body,
+      radius: BorderRadius.circular(radius),
+      child: child,
+    );
+  }
+
+  Widget _barSpot(GlobalKey key, int fromEnd, String title, String body, Widget child) => TourTarget(
+        showcaseKey: key,
+        scope: _tour,
+        step: _tourTotal - fromEnd,
+        total: _tourTotal,
+        titleKey: title,
+        bodyKey: body,
+        child: child,
+      );
+
+  Widget _buildBottomBar(AppState s) => DashboardBottomBar(
+        items: [
+          DashboardBarItem(
+            icon: Icons.route_rounded,
+            label: s.tr('trips_stat_trips'),
+            onTap: () => _open(AppRoutes.history),
+            wrap: (child) => _barSpot(
+              _tBottom,
+              2,
+              'history',
+              'ptour_bottom_body',
+              TourTarget(
+                showcaseKey: _tFirstTrip,
+                scope: _tour,
+                step: 1,
+                total: 1,
+                titleKey: 'ptour_first_trip_title',
+                bodyKey: 'ptour_first_trip_body',
+                child: child,
               ),
             ),
-            tripStatsSection,
-            trackingSection,
+          ),
+          DashboardBarItem(
+            icon: Icons.description_outlined,
+            label: s.tr('reports'),
+            onTap: () => _open(AppRoutes.reports),
+            wrap: (child) => _barSpot(_tReports, 1, 'reports', 'ptour_reports_body', child),
+          ),
+          DashboardBarItem(
+            icon: Icons.menu_rounded,
+            label: s.tr('ptour_menu_title'),
+            onTap: _openMenu,
+            wrap: (child) => _barSpot(_tMenu, 0, 'ptour_menu_title', 'ptour_menu_body', child),
+          ),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final appState = Provider.of<AppState>(context);
+
+    if (loading) return BrandSplash(tagline: appState.tr('splash_tagline'));
+    if (!_tourChecked && !_vehicleLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartTour());
+    }
+    if (_summaryPeriod != null && _summaryPeriod != appState.headerMilesPeriod) {
+      _summaryPeriod = appState.headerMilesPeriod;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadSummary();
+      });
+    }
+
+    final live = _liveTrip;
+    final showControls =
+        live == null || live.paused || appState.showTripControls || _controlsOpen;
+    final detection = !appState.hasPlan || GpsWatchdog.issue.value != GpsIssue.none
+        ? DetectionLine.hidden
+        : appState.autoDetectEnabled
+            ? DetectionLine.on
+            : DetectionLine.off;
+
+    return Scaffold(
+      bottomNavigationBar: _buildBottomBar(appState),
+      // The greeting by the time of day; the menu is in the bar below (owner's decision,
+      // 2026-12-15).
+      appBar: DashboardHeader(
+        moment: GreetingMoment.of(DateTime.now()),
+        name: (appState.firstName ?? '').trim().isEmpty ? null : appState.firstName!.trim(),
+        miles: _summary?.periodMiles,
+        period: _summary?.period ?? appState.headerMilesPeriod,
+        milesSpot: (child) => _barSpot(_tMiles, 3, 'ptour_miles_title', 'ptour_miles_body', child),
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          await _initDashboard();
+          await _loadActiveVehicle();
+        },
+        // One screen, no scrolling; the scroll view is for pulling down to refresh and for
+        // what cannot fit (a small phone with large text and a notice).
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: DashboardHome(
+                summary: _summary,
+                live: live,
+                vehicleName: _activeVehicle?.displayName,
+                vehicleLoading: _vehicleLoading,
+                onVehicle: _goToVehicleProfile,
+                detection: detection,
+                detectedApp: AutoTripDetectionService.instance.lastDetectedGigAppId,
+                onDetection: () => detection == DetectionLine.off ? _open(AppRoutes.accountTracking) : _openAppSheet(),
+                // A tap on the clock shows Pause and End when they are not always there.
+                onClock: live == null || live.paused || appState.showTripControls
+                    ? null
+                    : () => setState(() => _controlsOpen = !_controlsOpen),
+                controlsOpen: _controlsOpen,
+                controls: !showControls
+                    ? null
+                    : TrackingActionButton(
+                        key: _controlsKey,
+                        buttonsOnly: true,
+                        selectedGigApp: _tripApp(appState),
+                        selectedIrsPurpose: _selectedIrsPurpose,
+                        onNeedsApp: _openAppSheet,
+                        onTripEnded: () {
+                          // Again after the purpose was chosen: it changes the deduction.
+                          _loadSummary();
+                          _maybeFirstTripTip();
+                        },
+                        // No cannotStartMessage on purpose: _canStartTrip already says why.
+                        canStart: () => _canStartTrip(appState),
+                      ),
+                selectedApp: _tripApp(appState),
+                onChangeApp: _openAppSheet,
+                onDeduction: () => showDeductionNote(context),
+                onLiveRoute: _openLiveRoute,
+                notices: [
+                  if (_showSwitchBanner) Center(child: _buildSwitchAppBanner()),
+                  const GpsIssueBanner(),
+                ],
+                flash: _autoFlashColor,
+                spot: (spot, child) => _tourSpot(appState, spot, child),
+              ),
+            ),
           ],
         ),
-    );
-  }
-
-  // Fixed History / Reports bar. Android 15+ draws apps edge to edge, so on
-  // phones with the 3-button navigation bar the system bar covered these
-  // buttons (owner's report, 2026-10-09). SafeArea(top: false) adds exactly
-  // the system bar's height below them (0 on gesture-navigation phones); the
-  // bar's background still runs behind the system bar.
-  Widget _buildBottomButtons(bool isDark, AppState appState) {
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1C1812) : Colors.white,
-        border: Border(
-          top: BorderSide(
-              color: isDark ? const Color(0xFF2E281F) : const Color(0xFFE3D9C4)),
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Row(
-              children: [
-                // The same three sizes on purpose (owner's request, 2026-11-09).
-                Expanded(
-                  child: TourTarget(
-                    showcaseKey: _tMenu,
-                    scope: _tour,
-                    step: 7,
-                    total: 7,
-                    titleKey: 'ptour_menu_title',
-                    bodyKey: 'ptour_menu_body',
-                    child: DashboardAction(
-                      icon: Icons.menu_rounded,
-                      label: appState.tr('ptour_menu_title').toUpperCase(),
-                      background: isDark ? const Color(0xFF3D352A) : const Color(0xFFF3ECDF),
-                      foreground: isDark ? Colors.white : const Color(0xFF2E281F),
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(fullscreenDialog: true, builder: (_) => const AppMenuScreen()),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TourTarget(
-                    showcaseKey: _tBottom,
-                    scope: _tour,
-                    step: 5,
-                    total: 7,
-                    titleKey: 'history',
-                    bodyKey: 'ptour_bottom_body',
-                    child: TourTarget(
-                    showcaseKey: _tFirstTrip,
-                    scope: _tour,
-                    step: 1,
-                    total: 1,
-                    titleKey: 'ptour_first_trip_title',
-                    bodyKey: 'ptour_first_trip_body',
-                    child: DashboardAction(
-                      icon: Icons.history,
-                      label: appState.tr('history').toUpperCase(),
-                      background: const Color(0xFF2E281F),
-                      foreground: Colors.white,
-                      onPressed: () => Navigator.pushNamed(context, '/history'),
-                    ),
-                  ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TourTarget(
-                    showcaseKey: _tReports,
-                    scope: _tour,
-                    step: 6,
-                    total: 7,
-                    titleKey: 'reports',
-                    bodyKey: 'ptour_reports_body',
-                    child: DashboardAction(
-                    icon: Icons.fact_check,
-                    label: appState.tr('reports').toUpperCase(),
-                    background: Theme.of(context).colorScheme.primary,
-                    foreground: Colors.white,
-                    onPressed: () => Navigator.pushNamed(context, '/reports'),
-                  ),
-                  ),
-                ),
-              ],
-            ),
-        ),
-      ),
-    );
-  }
-
-  // BUG FIX (pedido explícito, "una misma card"): ya no es una card propia
-  // con gradiente -- ahora es la sección final de _buildVehicleCard (ver
-  // tripStatsSection ahí), así que toma textColor/labelColor del tema en
-  // vez del blanco fijo que tenía sentido sobre el gradiente azul anterior.
-  Widget _buildStatHalf(
-      String value, String label, IconData icon, Color textColor, Color labelColor) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: kPageGutter),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 14, color: labelColor),
-              const SizedBox(width: 6),
-              Text(label.toUpperCase(),
-                  style: TextStyle(
-                      fontSize: 10, color: labelColor, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(value,
-              style: TextStyle(
-                  fontSize: 24, fontWeight: FontWeight.w900, color: textColor)),
-        ],
       ),
     );
   }

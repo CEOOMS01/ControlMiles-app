@@ -17,8 +17,11 @@ import '../logic/app_state.dart';
 import '../models/gig_app.dart';
 import '../models/session_section.dart';
 import '../models/tracking_session.dart';
+import '../models/trip_toll.dart';
+import '../services/audit_service.dart';
 import '../theme/cm_colors.dart';
 import 'brand_loader.dart';
+import 'toll_inline.dart';
 import 'trip_route_image.dart';
 
 /// One trip (a session) with its sections -- or, in the My Trips list, ONE section of a
@@ -84,6 +87,13 @@ class TripData {
     }
     return null;
   }
+
+  /// The leg a toll of this trip goes on: the last business or gig-app one. Null when the
+  /// trip has none, so it cannot have tolls.
+  SessionSection? get tollSection => tollSections.lastOrNull;
+
+  /// Every leg that can have a toll, in order: the driver says which one it was on.
+  List<SessionSection> get tollSections => [for (final s in sections) if (TripToll.allowedOn(s)) s];
 
   double get miles {
     final fromSections = sections.fold<double>(0, (a, s) => a + s.totalMiles);
@@ -154,6 +164,17 @@ class TripCard extends StatelessWidget {
   /// Finished General trips only: save this route as a regular trip.
   final VoidCallback? onSaveRegular;
 
+  /// Adds a toll. Shown on every trip: on one that cannot have tolls it says why.
+  final VoidCallback? onAddToll;
+
+  /// The toll is typed here, inside the card (owner's request, 2026-12-15).
+  final bool tollOpen;
+  final VoidCallback? onTollDone;
+
+  /// The tolls of this trip, and what to do when one is tapped.
+  final List<TripToll> tolls;
+  final ValueChanged<TripToll>? onToll;
+
   /// Only the list shows these two.
   final VoidCallback? onDelete;
   final VoidCallback? onToggleDetails;
@@ -170,6 +191,11 @@ class TripCard extends StatelessWidget {
     required this.onEditAddress,
     required this.onNote,
     this.onSaveRegular,
+    this.onAddToll,
+    this.tollOpen = false,
+    this.onTollDone,
+    this.tolls = const [],
+    this.onToll,
     this.onDelete,
     this.onToggleDetails,
     this.detailsOpen = false,
@@ -244,8 +270,9 @@ class TripCard extends StatelessWidget {
           // bottom, which is where the start and end of many routes are.
           AspectRatio(
             aspectRatio: 640 / 360,
-            child: SvgPicture.network(
-              tripMapUrl(trip.session.id, trip.mapToken!, sectionId: trip.segment ? trip.sections.first.id : null),
+            child: SvgPicture(
+              ShortNamesMapLoader(
+                  tripMapUrl(trip.session.id, trip.mapToken!, sectionId: trip.segment ? trip.sections.first.id : null)),
               fit: BoxFit.contain,
               placeholderBuilder: (_) => const Center(child: BrandLoader(size: 28)),
             ),
@@ -264,6 +291,27 @@ class TripCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
           child: _categories(context, s, dark),
         ),
+        if (tolls.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in tolls)
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.toll_rounded, size: 16),
+                    label: Text(
+                      '${(t.place ?? '').isEmpty ? s.tr('toll') : t.place} ${tripMoney(t.amount)}'
+                      '${t.reimbursed ? ' · ${s.tr('tolls_reimbursed')}' : ''}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: onToll == null ? null : () => onToll!(t),
+                  ),
+              ],
+            ),
+          ),
         Divider(height: 1, color: dark ? CmColors.ink : CmColors.sand),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -273,12 +321,15 @@ class TripCard extends StatelessWidget {
                 _action(Icons.edit_location_alt_outlined, s.tr('trips_edit_address'), onEditAddress, dim),
               if (trip.editable)
                 _action(trip.hasNote ? Icons.sticky_note_2_rounded : Icons.note_add_outlined, s.tr('trips_note'), onNote, dim),
+              if (onAddToll != null)
+                _action(Icons.toll_rounded, s.tr('toll'), onAddToll!, tollOpen ? Theme.of(context).colorScheme.primary : dim),
               if (onToggleDetails != null)
                 _action(detailsOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded, s.tr('trips_details'), onToggleDetails!, dim),
               if (onDelete != null) _action(Icons.delete_outline_rounded, s.tr('trips_delete'), onDelete!, Colors.red.shade400),
             ],
           ),
         ),
+        if (tollOpen && trip.tollSection != null) TollInline(sections: trip.tollSections, onDone: onTollDone ?? () {}),
         if (detailsOpen) _details(s, dark),
       ],
     );
@@ -326,7 +377,7 @@ class TripCard extends StatelessWidget {
   /// General trips: tap the category. Gig-app trips are Business by themselves.
   Widget _categories(BuildContext context, AppState s, bool dark) {
     if (!trip.isGeneral) {
-      final names = {for (final sec in trip.sections) GigAppCatalog.byId(sec.gigApp).name}.join(', ');
+      final names = {for (final sec in trip.sections) GigAppCatalog.byId(sec.gigApp).shortName}.join(', ');
       return _pill(context, '${s.tr(IrsPurposeCatalog.labelKeyFor('business') ?? 'business')} · $names', true, null, dark, locked: true);
     }
 
@@ -431,11 +482,17 @@ class TripCard extends StatelessWidget {
                 children: [
                   Icon(GigAppCatalog.byId(sec.gigApp).icon, size: 16, color: GigAppCatalog.byId(sec.gigApp).color),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(GigAppCatalog.byId(sec.gigApp).name, style: TextStyle(fontWeight: FontWeight.w700, color: ink))),
+                  Expanded(child: Text(GigAppCatalog.byId(sec.gigApp).shortName, style: TextStyle(fontWeight: FontWeight.w700, color: ink))),
                   Text('${tripDistance(s, sec.totalMiles)} ${tripUnit(s)} · ${tripSpan(sec.effectiveDurationSeconds)}', style: TextStyle(fontSize: 12, color: dim)),
                 ],
               ),
             ),
+          _LocationGaps(
+            key: ValueKey('gaps-${trip.key}'),
+            sessionId: trip.session.id,
+            sectionId: trip.segment ? trip.sections.first.id : null,
+            color: dim,
+          ),
           if (trip.hasNote) Text('“${trip.sections.first.notes}”', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: dim)),
           if (trip.session.cgcDecisionId != null)
             Padding(
@@ -450,6 +507,57 @@ class TripCard extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// The stretches of the trip with the phone's location off, which no miles were counted
+/// for (2026-12-15). Read when the details open; nothing shows for a trip without any.
+class _LocationGaps extends StatefulWidget {
+  final String sessionId;
+  final String? sectionId;
+  final Color color;
+  const _LocationGaps({super.key, required this.sessionId, required this.sectionId, required this.color});
+
+  @override
+  State<_LocationGaps> createState() => _LocationGapsState();
+}
+
+class _LocationGapsState extends State<_LocationGaps> {
+  late final _gaps = AuditService.locationGaps(widget.sessionId);
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<AppState>();
+    return FutureBuilder(
+      future: _gaps,
+      builder: (context, snap) {
+        final gaps = (snap.data ?? const []).where((g) => widget.sectionId == null || g.sectionId == widget.sectionId);
+        return Column(
+          children: [
+            for (final g in gaps)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.location_disabled_rounded, size: 16, color: Colors.orange.shade800),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s
+                            .tr(g.miles == null ? 'trip_gap_line_short' : 'trip_gap_line')
+                            .replaceAll('{min}', '${g.minutes < 1 ? 1 : g.minutes}')
+                            .replaceAll('{dist}', g.miles == null ? '' : '${tripDistance(s, g.miles!)} ${tripUnit(s)}'),
+                        style: TextStyle(fontSize: 12.5, color: widget.color),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

@@ -121,7 +121,7 @@ class _WorkTypeScreenState extends State<WorkTypeScreen> {
                               CheckboxListTile(
                                 value: _selected.contains(a.id),
                                 onChanged: (v) => setState(() => v == true ? _selected.add(a.id) : _selected.remove(a.id)),
-                                title: Text(a.name, style: TextStyle(color: textColor, fontWeight: FontWeight.w600)),
+                                title: Text(a.shortName, style: TextStyle(color: textColor, fontWeight: FontWeight.w600)),
                                 activeColor: primary,
                                 controlAffinity: ListTileControlAffinity.trailing,
                                 contentPadding: EdgeInsets.zero,

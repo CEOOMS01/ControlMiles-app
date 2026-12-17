@@ -11,6 +11,114 @@ Fleet; Fleet is now its own project (`../controlmiles-fleet`) with its own
 changelog. Fleet management and billing live on the web (controlmiles.com).
 The shared Supabase backend stays here (`supabase/`).
 
+## 1.3.48+88 - 2026-12-17
+
+- An automatic trip that starts a few minutes late now still begins where the car was
+  parked. On 2026-12-17 a drive check saw the car moving at 42 mph but started nothing
+  (in Apps mode the gig app was opened three minutes later); the fence then moved on
+  with the car, and the trip began 3.5 km from the real parking spot, losing 1.2 mi.
+  When a check sees the car leave, that is marked for 15 minutes and the parking spot
+  wins over a later fence, up to 8 km if the distance fits the time.
+- The diagnostic now says why a drive check that saw driving speed started nothing
+  (`moving=`, `held=cooldown` or `held=no_app`) and how long before a trip start the
+  car left (`car_left_min=`).
+- Before a trip is closed after 5 still minutes, the phone takes one fresh position.
+  If the car is moving (driving speed, or 150 m from its last point) the trip stays
+  open and the 5 minutes start again (owner's request).
+- The blue greeting color is now the logo's blue (#0269DE, a hair deeper than #0275F4 so white text
+  passes 4.5:1), a deeper shade of it
+  at night (owner: "more vivid, like the logo").
+
+## 1.3.47+87 - 2026-12-16
+
+- Trip in progress: the miles are the big number in the circle and the time the small one
+  above them (it was the other way round). The texts that said "tap the clock" say "tap the
+  circle".
+- The first trip saved by an account gets a congratulation with its miles instead of the
+  "Trip ended" notice, also when it is ended by hand. Once per account.
+- Home screen: the bar at the bottom lost Home (it only led to the screen it is on); Trips,
+  Reports and Menu keep the size they had.
+- Menu > Help and legal: "How to use ControlMiles", above the app version. Short questions
+  and answers about the home screen, automatic trips, what to do when a trip was not
+  recorded, and reports, in the five languages.
+
+## 1.3.46+86 - 2026-12-15
+
+Takes the place of 1.3.45.1+85, which was uploaded to the closed test as a draft and never
+sent for review: everything listed under 85.1 and 85 reaches testers with this one.
+
+- Home screen: in Gig apps mode the button next to Start went on saying "General" after a
+  General trip, and Start would have recorded one more General trip. It now says "Gig apps"
+  until an app is picked, and Start asks which one.
+- Home screen: "Detection on" is now "Automatic log on", and under it what there is to do:
+  nothing in General, open your app in Gig apps mode.
+
+## 1.3.45.1+85 ("85.1") - 2026-12-15
+
+Replaces 1.3.45+85, which never went to Google Play, so the build number stays 85. Found by
+looking at it on the owner's phone.
+
+- Ending a trip by hand: the "trips under 1 mile aren't saved" notice and, in General mode,
+  the question of what the trip was for were lost, because the home screen rebuilt the buttons
+  while the trip was closing (new in 85). The buttons now wait with a spinner until the trip
+  is closed.
+- Menu: the clock and the battery could be dark on the dark header.
+- **Toll inside the trip card** (My Trips): amount, "it was paid back to me" and Save, without
+  leaving the card. My Trips gives each leg of a trip its own card, so
+  the toll goes to the leg whose card is opened. Day, place and
+  receipt stay one tap away. The button shows on every trip and, where a toll cannot be
+  added, says why.
+- The route pictures in My Trips carry the short app names too.
+
+## 1.3.45+85 - 2026-12-15
+
+- **New home screen** (owner's pick, "option B", 2026-12-15), all on one screen without
+  scrolling: the greeting by the time of day with the driver's name in big letters, and the
+  miles of the week, month or year; the vehicle in use; a ring with today's miles per gig app, or the trip being
+  recorded (whole trip, with each app's miles); the possible deduction; the detection state.
+  The ring takes the height that is left on each phone. No map on the home screen any more:
+  "See route" opens it during a trip.
+- The greeting has a cup of hot coffee in the morning, a sun in the afternoon and a moon at
+  night, on a panel of color. **Menu > Greeting color** picks it: by time of day (default),
+  peach, pink, yellow, green, sky, blue, neutral or a thin line. Saved on the phone.
+- Bottom bar with Home, Trips, Reports and Menu.
+- Pause and End show with a tap on the clock; Preferences can keep them always on screen,
+  and Simple mode always shows them. Start is always there. In General mode Start no longer
+  asks for the purpose first: it is asked when the trip ends.
+- Today's figures are read again when a trip ends by itself (before, only with the End
+  button), and they price each leg by its own category, as My Trips does.
+- Gig apps show by a short name ("Doord") on every screen and notification; the whole name
+  is only in the reports (screen, PDF, CSV) and in the legal notice that says ControlMiles is
+  independent from them.
+
+## 1.3.44+84 - 2026-12-15
+
+Backend live since 2026-12-15: migration `20261215195720_gig_basic_tolls_one_phone` and
+verify-play-purchase, play-rtdn, email-simple-report and delete-account redeployed. The
+Basic base plan ($6.99) is active in Play Console since the same day.
+
+- **Basic is back** (owner's decision, 2026-12-15): $6.99 a month, no yearly. Automatic
+  trips without a limit, the whole history, PDF/CSV, 1 vehicle. Also the gig-app picker and
+  automatic hours. Premium adds tolls, 5 vehicles, regular trips, work hours and the odometer
+  photo cycles. `AppState.hasPlan` is "Basic or better"; `premiumEntitled` stays Premium.
+  Basic to Premium starts at once; Premium to Basic starts at the next renewal.
+- **Tolls** (Premium): amount, day, place, optional receipt photo and "it was paid back to
+  me", on business and gig-app trips only. From the trip card, the trip pop-up and the new
+  Tolls screen in the menu. They count in the month's possible deduction, in the PDF (own
+  table and total) and in two new last columns of the CSV.
+- **One phone at a time**: an account records trips on one phone. Another phone that signs in
+  is told which one is in use and can take over with one tap; the first phone always finishes
+  the trip it is recording. The server refuses a new trip from any other
+  (`OTHER_DEVICE_ACTIVE`). No signal never blocks anything.
+- Deleting an account also deletes its photos (odometer, fuel and toll receipts).
+- **No lost miles when the location goes off** (trips of 13-14 December): the phone shows a
+  notice when its location is turned off and another when it comes back, and tracking starts
+  or resumes by itself at that moment. The drive fences are registered again then, and the
+  background check runs every 15 minutes instead of every hour.
+- The app tells apart location off, no GPS signal and a position faked by another app, and
+  says which one it is; a trip without a usable position waits up to 30 minutes before it is
+  closed as "stopped moving" (before, 5). A far GPS jump no longer adds false miles.
+
 ## 1.3.40+80 - 2026-12-05
 
 - **Simple mode instead of a blocked app after the trial** (owner's decision,

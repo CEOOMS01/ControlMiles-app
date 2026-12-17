@@ -42,6 +42,22 @@ class AntifraudEngine {
   static DateTime? lastTimestamp;
   static double? lastSpeed;
 
+  // A far jump being watched (2026-12-15). A jump used to be rejected only until enough
+  // time passed for it to look like a possible speed, and then the whole straight line
+  // counted: 5 false miles were accepted after 200 s. Now, while the points keep
+  // arriving, the far place either goes away (a glitch) or, once it has stayed for
+  // [jumpConfirm], becomes the new reference WITHOUT adding the distance. A silence (a
+  // tunnel) is not a jump: the first point after it is judged on its own, as before.
+  static double? _jumpLat;
+  static double? _jumpLng;
+  static DateTime? _jumpSince;
+  static DateTime? _jumpLastAt;
+  static const Duration jumpConfirm = Duration(seconds: 30);
+  static const Duration jumpForget = Duration(seconds: 60);
+
+  /// The reason given once for the point that becomes the new reference after a jump.
+  static const String relocatedReason = "Moved after a jump, distance not counted";
+
   static final Queue<double> _speedHistory = Queue<double>();
   static const int _speedHistoryMaxSize = 20;
 
@@ -50,7 +66,25 @@ class AntifraudEngine {
     lastLng = null;
     lastTimestamp = null;
     lastSpeed = null;
+    _clearJump();
     _speedHistory.clear();
+  }
+
+  static void _clearJump() {
+    _jumpLat = null;
+    _jumpLng = null;
+    _jumpSince = null;
+    _jumpLastAt = null;
+  }
+
+  /// The point belongs to the far place of a jump seen moments ago.
+  static bool _followsJump(double lat, double lng, DateTime ts) {
+    final at = _jumpLastAt;
+    if (at == null) return false;
+    final dt = ts.difference(at).inMilliseconds / 1000.0;
+    if (dt <= 0 || dt > jumpForget.inSeconds) return false;
+    final d = _distanceMeters(_jumpLat!, _jumpLng!, lat, lng);
+    return d / (dt < 1 ? 1 : dt) <= maxAllowedSpeedMps;
   }
 
   /// Evalúa si un tick GPS es legítimo
@@ -114,9 +148,22 @@ class AntifraudEngine {
       // every later point was "a jump", 3.5 minutes of real driving were dropped
       // and the trip closed as if the car were parked. Now the point after the gap
       // is accepted and the straight line across the gap counts, as it is driven.
-      if (distance > maxJumpDistanceMeters && distance / timeDiff > maxAllowedSpeedMps) {
+      final follows = _followsJump(latitude, longitude, timestamp);
+      if (distance > maxJumpDistanceMeters &&
+          (follows || distance / timeDiff > maxAllowedSpeedMps)) {
+        if (!follows) _jumpSince = timestamp;
+        _jumpLat = latitude;
+        _jumpLng = longitude;
+        _jumpLastAt = timestamp;
+        if (timestamp.difference(_jumpSince!) >= jumpConfirm) {
+          _updateLastPosition(latitude, longitude, timestamp);
+          lastSpeed = null;
+          _clearJump();
+          return AntifraudResult.reject(relocatedReason, 0.0);
+        }
         return AntifraudResult.reject("Impossible movement jump", 0.0);
       }
+      _clearJump();
 
       // Jitter estático (movimiento muy pequeño + velocidad baja)
       // 2026-11-05: parked, the fixes wander a few meters (as far as the GPS

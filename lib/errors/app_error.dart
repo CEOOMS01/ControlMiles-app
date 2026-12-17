@@ -71,6 +71,11 @@ class AppError {
   static const simpleModeTripLimit = AppError(411, 'simple_mode_trip_limit_body');
   /// Simple mode: the phone tried to start a trip by itself (`AUTOMATIC_TRIPS_PREMIUM`).
   static const automaticTripsPremium = AppError(427, 'automatic_trips_premium_error');
+  /// The account is in use on another phone (`OTHER_DEVICE_ACTIVE`, fn_enforce_active_device).
+  static const otherDeviceActive = AppError(428, 'other_device_body');
+  // Tolls (fn_trip_tolls_guard).
+  static const tollsPremium = AppError(429, 'tolls_premium_body');
+  static const tollTripNotBusiness = AppError(431, 'tolls_only_business');
   static const orgMembershipRevoked = AppError(412, 'org_access_revoked_body');
   static const fleetSubscriptionRequired = AppError(413, 'fleet_subscription_required_error');
   static const fleetGrowthRequired = AppError(414, 'fleet_growth_required_error');
@@ -182,6 +187,9 @@ class AppError {
     if (text.contains('VEHICLE_LIMIT_REACHED')) return vehicleLimitReached;
     if (text.contains('SIMPLE_MODE_TRIP_LIMIT')) return simpleModeTripLimit;
     if (text.contains('AUTOMATIC_TRIPS_PREMIUM')) return automaticTripsPremium;
+    if (text.contains('OTHER_DEVICE_ACTIVE')) return otherDeviceActive;
+    if (text.contains('TOLLS_PREMIUM')) return tollsPremium;
+    if (text.contains('TOLL_TRIP_NOT')) return tollTripNotBusiness;
     if (text.contains('ACTIVE_FLEET_TRIP')) return activeFleetTrip;
     if (text.contains('ACTIVE_PERSONAL_TRIP')) return activePersonalTrip;
     if (text.contains('ORG_MEMBERSHIP_REVOKED')) return orgMembershipRevoked;

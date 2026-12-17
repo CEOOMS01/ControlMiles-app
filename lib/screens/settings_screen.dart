@@ -12,6 +12,7 @@ import '../routes/app_routes.dart';
 import '../services/auth_service.dart';
 import '../services/gig_app_detection_service.dart';
 import '../utils/permission_status.dart';
+import '../views/how_to_screen.dart';
 import '../views/permissions_flow_screen.dart';
 import '../views/rates_screen.dart';
 import '../services/diag_log.dart';
@@ -170,7 +171,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(appState.tr('premium_feature_locked_title')),
+        title: Text(appState.tr('plan_needed_title')),
         content: Text(appState.tr('premium_feature_locked_body')),
         actions: [
           TextButton(
@@ -552,7 +553,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     final cardColor = isDark ? const Color(0xFF1C1812) : Colors.white;
     final textColor = isDark ? Colors.white : const Color(0xFF2E281F);
     final subTextColor = isDark ? Colors.white54 : const Color(0xFF6B6250);
-    final locked = !appState.premiumEntitled;
+    final locked = !appState.hasPlan;
     final primary = Theme.of(context).colorScheme.primary;
 
     final showUsageAccessRow =
@@ -713,6 +714,17 @@ class _SettingsScreenState extends State<SettingsScreen>
           ),
           const SizedBox(height: 10),
           _buildHeaderPeriodSelector(appState, isDark),
+          // Simple mode always shows the trip buttons, so there is nothing to choose.
+          if (!appState.isSimpleMode) ...[
+            const SizedBox(height: 10),
+            _buildToggleSetting(
+              title: appState.tr('show_controls_title'),
+              subtitle: appState.tr('show_controls_subtitle'),
+              value: appState.showTripControls,
+              isDark: isDark,
+              onChanged: (v) => appState.setShowTripControls(v),
+            ),
+          ],
         ],
       ),
     );
@@ -967,6 +979,13 @@ class _SettingsScreenState extends State<SettingsScreen>
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         children: [
+          // How to use ControlMiles (2026-12-17): short questions and answers.
+          _buildLegalLinkRow(
+            label: appState.tr('howto_title'),
+            isDark: isDark,
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HowToScreen())),
+          ),
+          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(

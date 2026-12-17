@@ -16,6 +16,12 @@
 # Reading an obfuscated stack trace saved to trace.txt:
 #   flutter symbolize -i trace.txt -d release-symbols\<version>\app.android-arm64.symbols
 
+# A corrected build that replaces one Play never received keeps its build number, and only
+# the name people see changes (Flutter does not take a fourth number in pubspec.yaml):
+#   powershell -ExecutionPolicy Bypass -File tool\build_release.ps1 -BuildName 1.3.45.1
+
+param([string]$BuildName = '')
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -23,12 +29,15 @@ Set-Location $root
 $line = Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)' | Select-Object -First 1
 if (-not $line) { throw 'No version line in pubspec.yaml' }
 $version = $line.Matches[0].Groups[1].Value            # e.g. 1.3.33+73
+if ($BuildName) { $version = "$BuildName+" + $version.Split('+')[1] }
 $tag = $version -replace '\+', '-'                      # e.g. 1.3.33-73
 
 $symbols = Join-Path $root "release-symbols\$version"
 if (Test-Path $symbols) { throw "release-symbols\$version already exists: bump the version in pubspec.yaml first" }
 
-flutter build appbundle --release --obfuscate --split-debug-info="$symbols"
+$named = @()
+if ($BuildName) { $named = @("--build-name=$BuildName") }
+flutter build appbundle --release --obfuscate --split-debug-info="$symbols" @named
 if ($LASTEXITCODE -ne 0) { throw "flutter build failed ($LASTEXITCODE)" }
 
 $aab = Join-Path $root 'build\app\outputs\bundle\release\app-release.aab'

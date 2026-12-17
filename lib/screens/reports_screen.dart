@@ -19,6 +19,7 @@ import '../models/gig_app.dart';
 import '../models/vehicle.dart';
 import '../routes/app_routes.dart';
 import '../services/report_service.dart';
+import '../services/toll_service.dart';
 import '../widgets/cm_card_header.dart';
 import '../widgets/pinned_bar.dart';
 import '../widgets/simple_mode_banner.dart';
@@ -477,6 +478,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         vehiclesUsed:      _vehiclesUsed,
         periodCheckpointStart: _periodCheckpointStart,
         periodCheckpointEnd:   _periodCheckpointEnd,
+        // Read now, and a failure stops the export: a report that quietly left the tolls
+        // out would look complete.
+        tolls:                 await TollService.all(),
       );
       if (mounted) _showSnack(appState.tr('report_generated'));
     } catch (e) {
@@ -511,6 +515,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         periodCheckpointStart: _periodCheckpointStart,
         firstOdometerByVehicle: _firstOdometerByVehicle,
         periodCheckpointEnd:   _periodCheckpointEnd,
+        // Read now, and a failure stops the export: a report that quietly left the tolls
+        // out would look complete.
+        tolls:                 await TollService.all(),
         mapTokens:         _mapTokens,
       );
 
@@ -1182,6 +1189,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         vehiclesUsed:      _vehiclesUsed,
         periodCheckpointStart: _periodCheckpointStart,
         periodCheckpointEnd:   _periodCheckpointEnd,
+        // Read now, and a failure stops the export: a report that quietly left the tolls
+        // out would look complete.
+        tolls:                 await TollService.all(),
         firstOdometerByVehicle: _firstOdometerByVehicle,
       );
       String day(DateTime d) => DateFormat('yyyy-MM-dd').format(d);

@@ -1,69 +1,206 @@
 // Olympus Mont Systems LLC - ControlMiles
 // lib/data/irs_rates.dart
 //
-// Fuente única de la tarifa estándar de millaje del IRS. Antes vivía
-// hardcodeada y privada dentro de report_service.dart
-// (_kIrsRateCentsPerMile) — el PDF de reportes ya mostraba una cifra de
-// "DEDUCTION:" calculada con ese valor, sin ningún disclaimer. Ahora el PDF
-// y el badge de millas del Dashboard leen el mismo valor desde acá, para no
-// repetir el problema de "dos copias que se desincronizan" (ver
-// GigAppCatalog / color de Custom-Truck, mismo error de este sesión).
+// The one source of the IRS standard mileage rates: the PDF, the CSV, the dashboard
+// badge, the trip cards and the Rates screen all read them from here.
 //
-// REAL BUG FIX (2026-08-28, confirmed live against irs.gov): the IRS split
-// the 2026 standard mileage rate mid-year -- 72.5c/mile for travel Jan 1
-// through Jun 30, 76c/mile from Jul 1 on (first mid-year change since
-// 2022). "The rate that applies depends on the date you drove, not the
-// date you file or reimburse" (irs.gov/tax-professionals/standard-mileage-
-// rates). This file used to expose a single flat rate applied to every
-// trip regardless of date -- every deduction estimate shown since Jul 1
-// 2026 was silently understated. Every call site now must pass the real
-// drive date; there is no rate-agnostic entry point left to accidentally
-// fall back to the stale flat value.
+// The rate that applies depends on the date you drove, not the date you file
+// (irs.gov/tax-professionals/standard-mileage-rates); the IRS even split 2026 at July 1
+// (72.5c, then 76c). So rates are a list of periods, and every call passes the drive date.
+//
+// Rates as data (2026-12-07): the periods come from the server table
+// public.irs_mileage_rates (gig database), kept on the phone, with the 2026 rates below
+// built in for a first start offline. When the IRS publishes a new rate (the 2027 one is due
+// mid/late December 2026) one insert in that table reaches every phone at its next start, with
+// no new build. A drive date after the last known period keeps the last known rate until then
+// (isPublishedFor says so, and the Rates screen shows it).
 
-/// Standard mileage rate, Jan 1 - Jun 30, 2026, in cents per mile.
-const double kIrsMileageRateCentsPerMile2026H1 = 72.5;
+import 'dart:convert';
 
-/// Standard mileage rate, Jul 1 - Dec 31, 2026, in cents per mile.
-const double kIrsMileageRateCentsPerMile2026H2 = 76.0;
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-final DateTime _rateChange2026 = DateTime.utc(2026, 7, 1);
+/// One IRS rate period: from [from] (a calendar day) until the next period starts.
+@immutable
+class IrsRatePeriod {
+  const IrsRatePeriod({
+    required this.from,
+    required this.businessCents,
+    required this.medicalMovingCents,
+    required this.charitableCents,
+  });
 
-/// The rate that applied on [driveDate], in cents per mile.
-/// TODO: revisar cada año fiscal -- el IRS la publica en otoño para el año
-/// siguiente (irs.gov/tax-professionals/standard-mileage-rates). Cualquier
-/// fecha fuera de 2026 hoy cae en la tarifa conocida más cercana (H1 para
-/// años anteriores, H2 para 2027 en adelante) hasta que se agregue la
-/// tarifa real de ese año.
-double ratePerMileCentsForDate(DateTime driveDate) {
-  final d = driveDate.toUtc();
-  if (d.isBefore(_rateChange2026)) return kIrsMileageRateCentsPerMile2026H1;
-  return kIrsMileageRateCentsPerMile2026H2;
+  /// First day the rates apply (UTC midnight of that calendar day).
+  final DateTime from;
+  final double businessCents;
+  final double medicalMovingCents;
+  final double charitableCents;
+
+  static IrsRatePeriod? fromJson(Map<String, dynamic> j) {
+    final from = DateTime.tryParse('${j['effective_from']}');
+    final business = _num(j['business_cents']);
+    final medical = _num(j['medical_moving_cents']);
+    final charity = _num(j['charitable_cents']);
+    if (from == null || business == null || medical == null || charity == null) return null;
+    // Same limits as the table's checks: a broken row never prices a trip.
+    if (business <= 0 || business >= 500 || medical < 0 || medical >= 500 || charity < 0 || charity >= 500) {
+      return null;
+    }
+    return IrsRatePeriod(
+      from: DateTime.utc(from.year, from.month, from.day),
+      businessCents: business,
+      medicalMovingCents: medical,
+      charitableCents: charity,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'effective_from':
+            '${from.year.toString().padLeft(4, '0')}-${from.month.toString().padLeft(2, '0')}-${from.day.toString().padLeft(2, '0')}',
+        'business_cents': businessCents,
+        'medical_moving_cents': medicalMovingCents,
+        'charitable_cents': charitableCents,
+      };
+
+  static double? _num(Object? v) => v is num ? v.toDouble() : double.tryParse('$v');
 }
 
-/// Medical and (military) moving: 20.5c Jan 1 - Jun 30, 23.5c from Jul 1, 2026.
-const double kIrsMedicalMovingCentsPerMile2026H1 = 20.5;
-const double kIrsMedicalMovingCentsPerMile2026H2 = 23.5;
+class IrsRates {
+  IrsRates._();
 
-/// Charitable: 14c all year (set by law, not by the IRS).
-const double kIrsCharitableCentsPerMile = 14.0;
+  static const _prefsKey = 'irs_mileage_rates_v1';
 
-/// Rate in cents per mile by trip purpose on [driveDate] (2026-11-05, the
-/// "Rates" screen). Business-group purposes (and gig trips, saved as
-/// business) use the business rate; personal ones are not deductible.
+  /// Shipped with the app: 2026 (irs.gov, confirmed 2026-08-28). Charitable is 14c by law.
+  static final List<IrsRatePeriod> builtIn = List.unmodifiable([
+    IrsRatePeriod(from: DateTime.utc(2026, 1, 1), businessCents: 72.5, medicalMovingCents: 20.5, charitableCents: 14),
+    IrsRatePeriod(from: DateTime.utc(2026, 7, 1), businessCents: 76.0, medicalMovingCents: 23.5, charitableCents: 14),
+  ]);
+
+  static List<IrsRatePeriod> _periods = builtIn;
+
+  /// Known periods, oldest first.
+  static List<IrsRatePeriod> get periods => _periods;
+
+  /// Built-in periods plus [extra]; a date in both keeps the [extra] one (the server wins).
+  static List<IrsRatePeriod> merge(Iterable<IrsRatePeriod> extra) {
+    final byDay = {for (final p in builtIn) p.from: p};
+    for (final p in extra) {
+      byDay[p.from] = p;
+    }
+    final list = byDay.values.toList()..sort((a, b) => a.from.compareTo(b.from));
+    return List.unmodifiable(list);
+  }
+
+  @visibleForTesting
+  static void setForTest(Iterable<IrsRatePeriod> extra) => _periods = merge(extra);
+
+  @visibleForTesting
+  static void resetForTest() => _periods = builtIn;
+
+  /// The calendar day the driver drove on (phone's time zone), as UTC midnight.
+  static DateTime _day(DateTime driveDate) {
+    final l = driveDate.toLocal();
+    return DateTime.utc(l.year, l.month, l.day);
+  }
+
+  /// The period in effect on [driveDate]. Before the first known period: the first one.
+  static IrsRatePeriod periodFor(DateTime driveDate) {
+    final day = _day(driveDate);
+    var found = _periods.first;
+    for (final p in _periods) {
+      if (p.from.isAfter(day)) break;
+      found = p;
+    }
+    return found;
+  }
+
+  /// False when [driveDate] falls in a year the IRS rate is not known for yet (for example
+  /// January 2027 before the 2027 row is added): the last known rate is being used.
+  static bool isPublishedFor(DateTime driveDate) {
+    final day = _day(driveDate);
+    return _periods.any((p) => p.from.year == day.year && !p.from.isAfter(day));
+  }
+
+  /// The copy saved on the phone (from the last server read). Called once before the first
+  /// screen; a small preferences read.
+  static Future<void> loadCached() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString(_prefsKey);
+      if (raw == null) return;
+      _periods = merge(_parse(jsonDecode(raw)));
+    } catch (e) {
+      debugPrint('[IrsRates] cached rates unreadable: $e');
+    }
+  }
+
+  /// Reads public.irs_mileage_rates and keeps it on the phone. Offline, or before the table
+  /// exists, nothing changes. Returns true when the known rates changed.
+  static Future<bool> refresh() async {
+    _lastRefresh = DateTime.now();
+    try {
+      final rows = await Supabase.instance.client
+          .from('irs_mileage_rates')
+          .select('effective_from, business_cents, medical_moving_cents, charitable_cents')
+          .order('effective_from')
+          .timeout(const Duration(seconds: 15));
+      final fromServer = _parse(rows);
+      if (fromServer.isEmpty) return false;
+      final next = merge(fromServer);
+      final changed = jsonEncode(next.map((p) => p.toJson()).toList()) !=
+          jsonEncode(_periods.map((p) => p.toJson()).toList());
+      _periods = next;
+      await (await SharedPreferences.getInstance())
+          .setString(_prefsKey, jsonEncode(fromServer.map((p) => p.toJson()).toList()));
+      return changed;
+    } catch (e) {
+      debugPrint('[IrsRates] refresh skipped: $e');
+      return false;
+    }
+  }
+
+  static DateTime? _lastRefresh;
+
+  /// [refresh], at most every 12 hours: called when the app comes back to the front, since
+  /// a driver's app can stay alive for days behind the tracking notification.
+  static Future<void> refreshIfStale() async {
+    final last = _lastRefresh;
+    if (last != null && DateTime.now().difference(last) < const Duration(hours: 12)) return;
+    await refresh();
+  }
+
+  static List<IrsRatePeriod> _parse(Object? data) {
+    if (data is! List) return const [];
+    final out = <IrsRatePeriod>[];
+    for (final row in data) {
+      if (row is! Map) continue;
+      final p = IrsRatePeriod.fromJson(Map<String, dynamic>.from(row));
+      if (p != null) out.add(p);
+    }
+    return out;
+  }
+}
+
+/// Business rate in effect on [driveDate], in cents per mile.
+double ratePerMileCentsForDate(DateTime driveDate) => IrsRates.periodFor(driveDate).businessCents;
+
+/// Rate in cents per mile by trip purpose on [driveDate] (2026-11-05, the "Rates"
+/// screen). Business-group purposes (and gig trips, saved as business) use the business
+/// rate; personal ones are not deductible.
 double ratePerMileCentsForPurpose(String? purpose, DateTime driveDate) {
-  final h1 = driveDate.toUtc().isBefore(_rateChange2026);
+  final p = IrsRates.periodFor(driveDate);
   switch (purpose) {
     case 'medical':
     case 'moving':
-      return h1 ? kIrsMedicalMovingCentsPerMile2026H1 : kIrsMedicalMovingCentsPerMile2026H2;
+      return p.medicalMovingCents;
     case 'charitable':
-      return kIrsCharitableCentsPerMile;
+      return p.charitableCents;
     case 'work':
     case 'education':
     case 'personal':
       return 0.0;
     default:
-      return ratePerMileCentsForDate(driveDate);
+      return p.businessCents;
   }
 }
 
@@ -73,9 +210,7 @@ double calculateIrsDeductionEstimate(double miles, DateTime driveDate) =>
     (miles * ratePerMileCentsForDate(driveDate)) / 100.0;
 
 /// Sums the deduction across many dated trips, each priced at the rate
-/// that applied on ITS OWN drive date -- the only correct way to total a
-/// period (a badge's year-to-date figure, a report spanning the Jul 1
-/// boundary) that doesn't silently misprice half the trips.
+/// that applied on ITS OWN drive date.
 double calculateIrsDeductionEstimateForTrips(
   Iterable<({double miles, DateTime date})> trips,
 ) {
@@ -84,4 +219,10 @@ double calculateIrsDeductionEstimateForTrips(
     total += calculateIrsDeductionEstimate(t.miles, t.date);
   }
   return total;
+}
+
+/// "$0.725" / "$0.76": as many decimals as the rate really has.
+String formatRateDollars(double cents) {
+  final text = (cents / 100).toStringAsFixed(3);
+  return '\$${text.endsWith('0') ? text.substring(0, text.length - 1) : text}';
 }

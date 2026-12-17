@@ -51,7 +51,7 @@ void main() {
     expect(
       report,
       contains(
-        '13:51-14:24 (33 min)  10.4 mi  custom auto, start from parking, session afbeb903',
+        '13:51-14:24 (33 min)  10.4 mi  custom auto, start from parking 211 m back, session afbeb903',
       ),
     );
     // No per-fix lines, no engine noise.
@@ -131,5 +131,26 @@ void main() {
       DiagReport.build('', appVersion: 'v', device: 'd'),
       contains('Trips: 0'),
     );
+  });
+
+  // 1.3.42 (2026-12-06): who ended the trip is in the stop line, and the wake-ups
+  // before a trip are listed so a late start can be explained.
+  test('the 1.3.42 stop line, the start distance and the wake-ups before a trip', () {
+    const raw = '''
+2026-12-06T18:20:00.000000 [ui:a1] wake source=fence anchor=39.356,-76.707
+2026-12-06T18:22:30.000000 [ui:a1] drive check ended fixes=0 top=0.0 secs=150
+2026-12-06T18:40:10.000000 [ui:a1] wake source=vehicle anchor=39.356,-76.707
+2026-12-06T18:43:25.000000 [ui:a1] trip started session=e80c7898 app=custom auto=true
+2026-12-06T18:43:29.000000 [ui:a1] trip start point from=parking meters=2400
+2026-12-06T18:43:30.000000 [ui:a1] fix lat=39.343 lng=-76.684 v=12.0 acc=4 mock=false state=running
+2026-12-06T18:58:22.000000 [ui:a1] trip stopped by=manual discarded=false miles=6.447
+''';
+    final report = DiagReport.build(raw, appVersion: '1.3.42+82', device: 'test');
+    expect(report, contains('6.4 mi'));
+    expect(report, contains('start from parking 2400 m back'));
+    expect(report, contains('18:20:00 woke by fence'));
+    expect(report, contains('drive check found no drive (fixes=0 top=0.0 secs=150)'));
+    expect(report, contains('18:40:10 woke by vehicle'));
+    expect(report, contains('ended: stopped by the driver'));
   });
 }

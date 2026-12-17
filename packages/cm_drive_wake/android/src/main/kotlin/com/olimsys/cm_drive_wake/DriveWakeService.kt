@@ -133,11 +133,13 @@ class DriveWakeService : Service() {
                     pendingWake = false
                 }
                 "finished" -> {
+                    tripHeld = false
                     result.success(null)
                     stopSelf()
                 }
                 "keepAlive" -> {
                     keptForTrip = true
+                    tripHeld = true
                     keptNotice = call.argument<Boolean>("notice") ?: false
                     handler.removeCallbacksAndMessages(null)
                     if (keptNotice) showForeground() else stopForeground(STOP_FOREGROUND_REMOVE)
@@ -155,12 +157,18 @@ class DriveWakeService : Service() {
         bgChannel?.setMethodCallHandler(null)
         bgChannel = null
         engine = null
+        tripHeld = false
         SharedEngine.serviceRunning = false
         SharedEngine.releaseIfUnused()
         super.onDestroy()
     }
 
     companion object {
+        /** A trip is open in this process (the Dart side says so). */
+        @Volatile
+        var tripHeld = false
+            private set
+
         private const val CHANNEL = "controlmiles_drive_wake"
         private const val BG_CHANNEL = "controlmiles/drive_wake_bg"
         private const val NOTIFICATION_ID = 7702
