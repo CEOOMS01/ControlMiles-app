@@ -10,6 +10,30 @@
 #   3. Fill APP_STORE_APPLE_ID below with the app's Apple ID (App Store Connect >
 #      the app > App Information > Apple ID, a number).
 workflows:
+  # A build for the iPhone simulator (2026-12-17): needs no Apple account and no
+  # signing. Download the zip from Codemagic and upload it to Appetize to use the
+  # app in a browser. Debug only: Flutter builds the simulator in debug mode.
+  ios-simulator-preview:
+    name: iPhone simulator preview
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      flutter: 3.44.7
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get packages
+        script: flutter pub get
+      - name: Install pods
+        script: |
+          cd ios && pod install --repo-update
+      - name: Build for the simulator
+        script: |
+          flutter build ios --simulator --debug
+          cd build/ios/iphonesimulator && zip -qr ControlMiles-simulator.zip Runner.app
+    artifacts:
+      - build/ios/iphonesimulator/ControlMiles-simulator.zip
+      - /tmp/xcodebuild_logs/*.log
   ios-testflight:
     name: iOS to TestFlight
     instance_type: mac_mini_m2
