@@ -10,6 +10,33 @@
 #   3. Fill APP_STORE_APPLE_ID below with the app's Apple ID (App Store Connect >
 #      the app > App Information > Apple ID, a number).
 workflows:
+  # An unsigned build for a real iPhone (2026-12-17), before there is an Apple
+  # Developer account. Sideloadly (Windows) signs it with a free Apple ID and installs
+  # it over a USB cable; it then runs for 7 days. Unsigned means no entitlements, so
+  # Sign in with Apple and App Store purchases do not work in it: sign in by email.
+  ios-device-unsigned:
+    name: iPhone build to install by cable
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      flutter: 3.44.7
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get packages
+        script: flutter pub get
+      - name: Install pods
+        script: |
+          cd ios && pod install --repo-update
+      - name: Build the unsigned app
+        script: |
+          flutter build ios --release --no-codesign
+          cd build/ios/iphoneos
+          mkdir -p Payload && cp -R Runner.app Payload/
+          zip -qr ControlMiles-unsigned.ipa Payload
+    artifacts:
+      - build/ios/iphoneos/ControlMiles-unsigned.ipa
+      - /tmp/xcodebuild_logs/*.log
   # A build for the iPhone simulator (2026-12-17): needs no Apple account and no
   # signing. Download the zip from Codemagic and upload it to Appetize to use the
   # app in a browser. Debug only: Flutter builds the simulator in debug mode.
