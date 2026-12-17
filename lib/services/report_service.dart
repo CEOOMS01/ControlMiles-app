@@ -34,6 +34,7 @@ import 'package:intl/intl.dart';
 
 import '../data/irs_rates.dart';
 import '../models/tracking_session.dart';
+import '../models/trip_toll.dart';
 import '../models/session_section.dart';
 import '../models/gig_app.dart';
 import '../models/vehicle.dart';
@@ -62,8 +63,12 @@ class _LogRow {
     required this.miles,
     required this.money,
     required this.notes,
+    required this.sectionIds,
   });
   final TrackingSession session;
+
+  /// The segments this line stands for (its tolls are theirs).
+  final Set<String> sectionIds;
   final DateTime? at;
   final DateTime? endAt;
   final int? seconds;
@@ -108,6 +113,8 @@ class ReportService {
     double? periodCheckpointEnd,
     // First odometer reading ever captured per vehicle (id -> value/date).
     Map<String, ({double value, DateTime? at})> firstOdometerByVehicle = const {},
+    // Every toll of the driver; only the ones of these trips are used.
+    List<TripToll> tolls = const [],
     // Kept so callers don't change; route maps are no longer in the PDF.
     Map<String, String> mapTokens = const {},
   }) async {
@@ -122,6 +129,7 @@ class ReportService {
       periodCheckpointStart: periodCheckpointStart,
       periodCheckpointEnd: periodCheckpointEnd,
       firstOdometerByVehicle: firstOdometerByVehicle,
+      tolls: tolls,
     );
     await Printing.layoutPdf(
       onLayout: (_) async => bytes,
@@ -139,6 +147,7 @@ class ReportService {
     List<Vehicle> vehiclesUsed = const [],
     double? periodCheckpointStart,
     double? periodCheckpointEnd,
+    List<TripToll> tolls = const [],
   }) async {
     final csv = buildCsv(
       sessions: sessions,
@@ -148,6 +157,7 @@ class ReportService {
       vehiclesUsed: vehiclesUsed,
       periodCheckpointStart: periodCheckpointStart,
       periodCheckpointEnd: periodCheckpointEnd,
+      tolls: tolls,
     );
     final name = _fileName(dateRange, 'csv');
     final dir = await getTemporaryDirectory();
@@ -171,10 +181,12 @@ class ReportService {
     List<Vehicle> vehiclesUsed = const [],
     double? periodCheckpointStart,
     double? periodCheckpointEnd,
+    List<TripToll> tolls = const [],
   }) {
     final isActual = mileageMethod == 'actual';
     final sorted = [...sessions]..sort((a, b) => (a.startTime ?? DateTime(0)).compareTo(b.startTime ?? DateTime(0)));
     final rows = _logRows(sorted, sectionsBySession, dateRange.end);
+    final sectionsById = _sectionsById(sorted, sectionsBySession);
 
     double? firstOdometer = periodCheckpointStart;
     double? lastOdometer = periodCheckpointEnd;
@@ -210,10 +222,13 @@ class ReportService {
 
     final lines = <String>[
       'Date,Start time,End time,Duration,Category,App,Start address,End address,Miles,Rate,Value,'
-          'Vehicle,Odometer start,Odometer end,Notes,Trip ID',
+          'Vehicle,Odometer start,Odometer end,Notes,Trip ID,Tolls,Tolls reimbursed',
     ];
     for (var i = 0; i < rows.length; i++) {
       final r = rows[i];
+      // Last two columns (2026-12-15), so the ones before keep their place. "Tolls" has only
+      // what counts for deduction purposes; what was paid back goes apart.
+      final paid = TollTotals.of(tolls.where((x) => r.sectionIds.contains(x.sectionId)), sectionsById);
       // As in the PDF: the odometer is read per period, not per trip.
       final odoStart = i == 0 && firstOdometer != null ? firstOdometer.toStringAsFixed(0) : '';
       final odoEnd = i == rows.length - 1 && lastOdometer != null ? lastOdometer.toStringAsFixed(0) : '';
@@ -234,6 +249,8 @@ class ReportService {
         odoEnd,
         _csvText(r.notes),
         r.session.id.length >= 8 ? r.session.id.substring(0, 8).toUpperCase() : r.session.id,
+        paid.deductible > 0 ? paid.deductible.toStringAsFixed(2) : '',
+        paid.reimbursed > 0 ? paid.reimbursed.toStringAsFixed(2) : '',
       ].join(','));
     }
     return '${lines.join('\r\n')}\r\n';
@@ -263,6 +280,8 @@ class ReportService {
     double? periodCheckpointStart,
     double? periodCheckpointEnd,
     Map<String, ({double value, DateTime? at})> firstOdometerByVehicle = const {},
+    // Every toll of the driver; only the ones of these trips are used.
+    List<TripToll> tolls = const [],
   }) async {
     final isActual = mileageMethod == 'actual';
 
@@ -302,6 +321,12 @@ class ReportService {
       if (s.endOdometerValue != null) lastOdoSession = s;
     }
     final totalDollars = totalCents / 100.0;
+    final sectionsById = _sectionsById(sorted, sectionsBySession);
+    final reportTolls = [
+      for (final t in tolls)
+        if (sectionsById.containsKey(t.sectionId)) t,
+    ]..sort((a, b) => a.paidOn.compareTo(b.paidOn));
+    final tollTotals = TollTotals.of(reportTolls, sectionsById);
     final businessUsePercent =
         totalMiles > 0 ? ((businessUseMiles / totalMiles) * 100).clamp(0.0, 100.0).toDouble() : 0.0;
 
@@ -348,7 +373,8 @@ class ReportService {
           pw.SizedBox(height: 6),
           _summaryTiles(
             isActual: isActual,
-            deduction: totalDollars,
+            deduction: totalDollars + tollTotals.deductible,
+            tolls: reportTolls.isEmpty ? null : tollTotals.deductible,
             businessMiles: businessUseMiles,
             nonBusinessMiles: nonBusinessUseMiles,
             percent: businessUsePercent,
@@ -376,8 +402,18 @@ class ReportService {
               endOdometer: periodCheckpointEnd ?? lastOdoSession?.endOdometerValue),
           pw.SizedBox(height: 6),
           _reportTotals(totalMiles, totalDollars, isActual),
+          if (reportTolls.isNotEmpty) ...[
+            // The title never stays alone at the foot of a page.
+            pw.NewPage(freeSpace: 90),
+            pw.SizedBox(height: 14),
+            _sectionTitle('Tolls'),
+            pw.SizedBox(height: 6),
+            _tollTable(reportTolls, sectionsById),
+            pw.SizedBox(height: 6),
+            _tollTotals(tollTotals, totalDollars, isActual),
+          ],
           pw.SizedBox(height: 14),
-          _notes(isActual, dateRange),
+          _notes(isActual, dateRange, tolls: reportTolls.isNotEmpty),
         ],
       ),
     );
@@ -391,6 +427,15 @@ class ReportService {
 
   /// A trip's miles = the sum of its gig-app segments; the trip's own total only
   /// when it has no segments (some legacy trips stored only the last segment).
+  static Map<String, SessionSection> _sectionsById(
+    List<TrackingSession> sessions,
+    Map<String, List<SessionSection>> sectionsBySession,
+  ) =>
+      {
+        for (final s in sessions)
+          for (final sec in sectionsBySession[s.id] ?? const <SessionSection>[]) sec.id: sec,
+      };
+
   static double _tripMiles(TrackingSession session, Map<String, List<SessionSection>> sectionsBySession) {
     final secs = sectionsBySession[session.id] ?? const <SessionSection>[];
     final sum = secs.fold<double>(0, (acc, x) => acc + x.totalMiles);
@@ -448,6 +493,7 @@ class ReportService {
           miles: _tripMiles(s, sectionsBySession),
           money: _tripSlices(s, sectionsBySession, fallbackDate).fold<double>(0, (a, x) => a + x.dollars),
           notes: all.map((x) => text(x.notes)).where((n) => n.isNotEmpty).join('; '),
+          sectionIds: {for (final x in all) x.id},
         ));
         continue;
       }
@@ -465,6 +511,13 @@ class ReportService {
           miles: sec.totalMiles,
           money: sec.totalMiles * ratePerMileCentsForPurpose(purpose, sec.startTime) / 100.0,
           notes: text(sec.notes),
+          // A segment with no miles has no line of its own: its tolls go on the trip's first.
+          sectionIds: {
+            sec.id,
+            if (identical(sec, tracked.first))
+              for (final x in all)
+                if (x.totalMiles < 0.01) x.id,
+          },
         ));
       }
     }
@@ -571,9 +624,11 @@ class ReportService {
     required double percent,
     required double totalMiles,
     required int drives,
+    double? tolls,
   }) {
     final tiles = <(String, String)>[
       ('Estimated deduction', isActual ? 'n/a' : _money(deduction)),
+      if (tolls != null) ('Business tolls', _money(tolls)),
       ('Business miles', _mi(businessMiles)),
       ('Non-business miles', _mi(nonBusinessMiles)),
       ('Business use', '${percent.toStringAsFixed(1)}%'),
@@ -826,6 +881,72 @@ class ReportService {
     );
   }
 
+  static pw.Widget _tollTable(List<TripToll> tolls, Map<String, SessionSection> sections) {
+    final day = DateFormat('EEE, MMM d, y');
+    const right = {6};
+    return pw.TableHelper.fromTextArray(
+      headers: const ['Date', 'Why', 'App', 'Where', 'Receipt', 'Status', 'Amount'],
+      data: [
+        for (final t in tolls)
+          <String>[
+            day.format(t.paidOn),
+            _tripCategory([sections[t.sectionId]!]),
+            _tripApps([sections[t.sectionId]!]),
+            (t.place ?? '').isEmpty ? '--' : t.place!,
+            t.receiptPath == null ? '--' : 'Photo on file',
+            t.reimbursed
+                ? 'Reimbursed, not counted'
+                : TripToll.allowedOn(sections[t.sectionId]!)
+                    ? 'Paid by driver'
+                    : 'Not a business trip, not counted',
+            _money(t.amount),
+          ],
+      ],
+      border: pw.TableBorder.symmetric(
+        inside: const pw.BorderSide(color: _line, width: 0.5),
+        outside: const pw.BorderSide(color: _line, width: 0.8),
+      ),
+      headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: _ink),
+      headerDecoration: const pw.BoxDecoration(color: _headFill),
+      cellStyle: const pw.TextStyle(fontSize: 8, color: _ink),
+      cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+      cellAlignment: pw.Alignment.topLeft,
+      cellAlignments: {for (final i in right) i: pw.Alignment.topRight},
+      headerAlignments: {for (final i in right) i: pw.Alignment.centerRight},
+      columnWidths: {
+        0: const pw.FlexColumnWidth(1.4),
+        1: const pw.FlexColumnWidth(1.1),
+        2: const pw.FlexColumnWidth(1.1),
+        3: const pw.FlexColumnWidth(3.0),
+        4: const pw.FlexColumnWidth(1.1),
+        5: const pw.FlexColumnWidth(2.2),
+        6: const pw.FlexColumnWidth(1.0),
+      },
+    );
+  }
+
+  /// "Mileage $X + tolls $Y = $Z", so the figure at the top of the report can be checked.
+  static pw.Widget _tollTotals(TollTotals t, double mileage, bool isActual) {
+    final bold = pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: _ink);
+    return pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: const pw.BoxDecoration(color: _headFill, borderRadius: pw.BorderRadius.all(pw.Radius.circular(6))),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.end,
+        children: [
+          pw.Text('Tolls counted: ${_money(t.deductible)}', style: bold),
+          if (!isActual) ...[
+            pw.SizedBox(width: 24),
+            pw.Text('Mileage: ${_money(mileage)}', style: bold),
+            pw.SizedBox(width: 24),
+            pw.Text('Mileage + tolls: ${_money(mileage + t.deductible)}', style: bold.copyWith(color: _blue)),
+          ],
+        ],
+      ),
+    );
+  }
+
   /// The IRS periods a report range touches, for the notes: "from Jan 1, 2026: business
   /// $0.725/mile, medical and moving $0.205, charity $0.14; from Jul 1, 2026: ...".
   static String _ratesUsed(DateTimeRange r) {
@@ -845,7 +966,7 @@ class ReportService {
         'in effect on its own date.$pending ';
   }
 
-  static pw.Widget _notes(bool isActual, DateTimeRange range) {
+  static pw.Widget _notes(bool isActual, DateTimeRange range, {bool tolls = false}) {
     final text = isActual
         ? 'Method: Actual Expenses. Under the actual-expense method the deduction is your vehicle costs '
             '(gas, repairs, insurance, depreciation...) times the business-use share of your miles; the business '
@@ -861,6 +982,8 @@ class ReportService {
         pw.SizedBox(height: 6),
         pw.Text(
           '$text'
+          '${tolls ? 'Tolls were entered by the driver; tolls that were reimbursed or that belong to a trip '
+              'without a business category are listed but not counted. ' : ''}'
           'ControlMiles is not affiliated with or endorsed by the IRS or any official agency. This is an '
           'informational estimate only, not a guaranteed deduction - consult a tax professional.',
           style: pw.TextStyle(fontSize: 7, color: _dim, fontStyle: pw.FontStyle.italic),

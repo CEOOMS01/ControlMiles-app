@@ -7,8 +7,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../i18n/app_texts.dart';
 import '../models/gig_app.dart';
+import '../theme/greeting_style.dart';
 import 'profile_merge.dart';
 import 'simple_mode.dart';
+import '../services/active_device_service.dart';
+import '../services/diag_log.dart';
 import '../services/notification_service.dart';
 import '../services/supabase_bootstrap.dart';
 import '../services/auth_service.dart';
@@ -73,10 +76,7 @@ class AppState extends ChangeNotifier {
   // (verify-play-purchase / play-rtdn -> recompute_personal_entitlements),
   // never toggled by the app itself.
   bool _premiumEntitled = false;
-  // Base tier ($5.99) -- prep only, per explicit user request
-  // (2026-08-28): the schema/webhook track this now so it's ready, but
-  // nothing in the app actually gates on it yet -- that's deliberately
-  // separate future work (a real trial-expiry paywall), not assumed here.
+  // Basic or better (see hasPlan): the server sets it for Basic, Premium and the trial.
   bool _baseEntitled = false;
   // Real subscription-tier enforcement (explicit user requirement,
   // 2026-09-04): the 30-day free-trial clock starts here. Same column the
@@ -88,8 +88,8 @@ class AppState extends ChangeNotifier {
   // same flag the 3 server-side enforcement points check first.
   bool _tierEnforcementExempt = false;
   // Where Premium comes from (2026-12-05, profiles.premium_source): override | play |
-  // stripe | trial. 'trial' = the account's first 15 days, which are full Premium since
-  // Basic is no longer sold. Null = no Premium.
+  // stripe | trial. 'trial' = the account's first 15 days, which are full Premium.
+  // Null = no Premium (Basic or Simple mode).
   String? _premiumSource;
   // IRS Fase 3 (2026-08-28): which deduction method the driver states
   // they're using -- 'standard' or 'actual'. ControlMiles only ever
@@ -152,6 +152,17 @@ class AppState extends ChangeNotifier {
   /// Premium that the driver pays for (Play or the old Stripe plan), or a tester override.
   bool get hasPaidPremium => _premiumEntitled && _premiumSource != 'trial';
   bool get baseEntitled => _baseEntitled;
+
+  /// Basic or better (2026-12-15): automatic trips, the whole history and reports. The
+  /// server sets base_entitled for Basic, Premium, the trial and testers alike; Premium
+  /// is checked too so a phone with an older saved copy never loses its trips.
+  bool get hasPlan => _baseEntitled || _premiumEntitled;
+
+  /// Pays for Basic, not Premium.
+  bool get isBasicPlan => _baseEntitled && !_premiumEntitled;
+
+  /// Tolls are Premium (the trial included); the database enforces the same.
+  bool get canAddTolls => _premiumEntitled || _tierEnforcementExempt;
   String get mileageMethod => _mileageMethod;
   bool get accountTypeChosen => _accountTypeChosen;
   DateTime? get accountCreatedAt => _accountCreatedAt;
@@ -165,16 +176,15 @@ class AppState extends ChangeNotifier {
   // getters are for instant client-side UX only, never the real floor.
   // ============================================================
   // Explicit user requirement (2026-09-17): the free trial is 15 days. Since
-  // 2026-12-05 only Premium is sold (monthly or yearly) and the trial is full
-  // Premium; the server ends it (expire_lapsed_play_subscriptions, hourly).
+  // 2026-12-05 the trial is full Premium, and Basic is sold again since 2026-12-15; the server ends it (expire_lapsed_play_subscriptions, hourly).
   static const int _freeTrialDays = 15;
 
-  /// Simple mode (2026-12-05, lib/logic/simple_mode.dart): no Premium once the
-  /// 15-day Premium trial is over or Premium lapsed. The app is never blocked:
+  /// Simple mode (2026-12-05, lib/logic/simple_mode.dart): no plan (Basic or Premium)
+  /// once the 15-day Premium trial is over or the plan lapsed. The app is never blocked:
   /// manual trips only, 40 a month, the last 30 days of history, no export, one
   /// report by email. False until the profile has loaded (no flash of limits).
   bool get isSimpleMode {
-    if (_tierEnforcementExempt || _premiumEntitled) return false;
+    if (_tierEnforcementExempt || hasPlan) return false;
     return _accountCreatedAt != null;
   }
 
@@ -304,7 +314,8 @@ class AppState extends ChangeNotifier {
       // BEFORE the `changed` block below updates _premiumEntitled, so this
       // only fires on a genuine true -> false transition, not on every
       // profile fetch.
-      if (_premiumEntitled && !newPremiumEntitled && _autoDetectEnabled) {
+      // Since 2026-12-15 Basic keeps automatic trips: only losing every plan stops them.
+      if (hasPlan && !newBaseEntitled && !newPremiumEntitled && _autoDetectEnabled) {
         _autoDetectEnabled = false;
         await AutoTripDetectionService.instance.setEnabled(false);
         final prefs = await SharedPreferences.getInstance();
@@ -427,6 +438,30 @@ class AppState extends ChangeNotifier {
     await prefs.setString('controlmiles_header_miles_period', value);
   }
 
+  // Home screen (2026-12-15): keep Pause and End on screen during a trip. Off, a tap on
+  // the clock shows them. Simple mode always shows them: nothing starts by itself there.
+  bool _showTripControls = false;
+  bool get showTripControls => _showTripControls || isSimpleMode;
+  Future<void> setShowTripControls(bool value) async {
+    if (_showTripControls == value) return;
+    _showTripControls = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('controlmiles_show_trip_controls', value);
+  }
+
+  // The color of the home greeting, chosen in the menu. Like dark mode, it belongs to the
+  // phone and stays after signing out.
+  GreetingStyle _greetingStyle = GreetingStyle.byTime;
+  GreetingStyle get greetingStyle => _greetingStyle;
+  Future<void> setGreetingStyle(GreetingStyle value) async {
+    if (_greetingStyle == value) return;
+    _greetingStyle = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('controlmiles_greeting_style', value.id);
+  }
+
   Future<void> setDarkMode(bool value) async {
     if (_isDarkMode == value) return;
 
@@ -478,6 +513,7 @@ class AppState extends ChangeNotifier {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('controlmiles_auto_detect_enabled', value);
+    DiagLog.add('switch detection ${value ? 'on' : 'off'}');
 
     return await AutoTripDetectionService.instance.setEnabled(value);
   }
@@ -493,6 +529,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('controlmiles_auto_detect_off_by_user', value);
+    DiagLog.add('switch detection ${value ? 'off' : 'on'} by the driver');
   }
 
   // Explicit user requirement (2026-09-18): "select app gig for working
@@ -547,6 +584,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setWorkMode(String mode) async {
+    if (_workMode != mode) DiagLog.add('switch work mode $mode');
     _workMode = mode;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
@@ -615,7 +653,7 @@ class AppState extends ChangeNotifier {
     if (_workMode == 'general') {
       return ordered.where((a) => a.id == 'custom' || a.id == alwaysShow).toList();
     }
-    if (!premiumEntitled && _workMode != 'gig') return ordered;
+    if (!hasPlan && _workMode != 'gig') return ordered;
     if (_selectedGigAppIds.isEmpty) return ordered;
     final keep = _selectedGigAppIds.toSet();
     return ordered
@@ -759,6 +797,8 @@ class AppState extends ChangeNotifier {
       // Dark Mode (nuevo)
       _isDarkMode = prefs.getBool('controlmiles_dark_mode') ?? false;
       _headerMilesPeriod = prefs.getString('controlmiles_header_miles_period') ?? 'week';
+      _showTripControls = prefs.getBool('controlmiles_show_trip_controls') ?? false;
+      _greetingStyle = GreetingStyle.fromId(prefs.getString('controlmiles_greeting_style'));
 
       // Notificaciones (misma clave que ya usaba SettingsScreen)
       _notificationsEnabled = prefs.getBool('notifications_enabled') ?? true;
@@ -901,6 +941,7 @@ class AppState extends ChangeNotifier {
     // Un timeout acota esto a un máximo real: la intención de salir del
     // usuario se respeta (clearAll corre igual, con o sin timeout) y la
     // navegación a Login nunca queda bloqueada indefinidamente.
+    await ActiveDeviceService.release();
     try {
       await AuthService().signOut().timeout(const Duration(seconds: 6));
     } catch (e) {

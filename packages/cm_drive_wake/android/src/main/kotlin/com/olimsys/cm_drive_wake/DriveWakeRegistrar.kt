@@ -19,9 +19,13 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.Tasks
+import androidx.work.BackoffPolicy
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 
 /**
@@ -47,7 +51,14 @@ object DriveWakeRegistrar {
     /** Last re-arm worth reporting (after an update or reboot, or one that failed):
      *  "reason,atMillis,vehicle,fence". The app reads it into its diagnostics. */
     const val KEY_REARM_REPORT = "rearm_report"
+    /** When an old fence was last put back with "tell me if I am already outside" (ms). */
+    const val KEY_REARM_AT = "rearm_at"
+    /** When that last found the phone outside (ms). */
+    const val KEY_OUTSIDE_AT = "outside_at"
+    private const val OUTSIDE_AGAIN_MS = 60 * 60 * 1000L
     private const val REARM_WORK = "cm_drive_wake_rearm"
+    private const val RETRY_WORK = "cm_drive_wake_retry"
+    const val RETRY = "retry"
     const val ACTION = "com.olimsys.cm_drive_wake.TRANSITION"
     const val ACTION_FENCE = "com.olimsys.cm_drive_wake.FENCE"
     // 2026-11-11: 100 m (was 150) and a 5 s notice (was up to 30 s) so the phone wakes
@@ -106,6 +117,7 @@ object DriveWakeRegistrar {
         // The parking fence goes back up after a reboot / update too.
         restoreFence(ctx)
         scheduleCheck(ctx)
+        LocationSwitch.watch(ctx)
     }
 
     // In a vehicle wakes the app; walking and running only say the phone was on foot
@@ -124,8 +136,11 @@ object DriveWakeRegistrar {
         }
     )
 
-    private fun fenceRequest(lat: Double, lng: Double): GeofencingRequest = GeofencingRequest.Builder()
-        .setInitialTrigger(0)
+    // [tellIfOutside] (2026-12-15): a fence put up when the phone has already left it
+    // never reported an exit, so the drive went unnoticed (a trip ended while the car was
+    // moving: 7.6 mi lost). With it Android reports the exit at once.
+    private fun fenceRequest(lat: Double, lng: Double, tellIfOutside: Boolean): GeofencingRequest = GeofencingRequest.Builder()
+        .setInitialTrigger(if (tellIfOutside) GeofencingRequest.INITIAL_TRIGGER_EXIT else 0)
         .addGeofence(
             Geofence.Builder()
                 .setRequestId(FENCE_ID)
@@ -141,7 +156,7 @@ object DriveWakeRegistrar {
      * Puts both wake-ups back and waits for Google Play services to confirm them
      * (2026-12-06). Runs off the main thread: from [DriveWakeReceiver] after an app
      * update or a reboot (inside goAsync, so Android keeps the process alive until it
-     * is done) and from [DriveWakeCheckWorker] every hour. Before, the update path
+     * is done) and from [DriveWakeCheckWorker] every 15 minutes. Before, the update path
      * returned at once and Android killed the process before the fence was added back:
      * after each Play update no trip started until the driver opened the app.
      * Adding the fence with the same id replaces the old one, so nothing is removed
@@ -150,6 +165,9 @@ object DriveWakeRegistrar {
     @SuppressLint("MissingPermission")
     fun rearmBlocking(ctx: Context, reason: String): String {
         val app = ctx.applicationContext
+        LocationSwitch.watch(app)
+        // Nothing can be put back with the location off; LocationSwitch does it when it is on.
+        if (!LocationSwitch.isOn(app)) return "$reason,location_off"
         val vehicle = if (!hasPermission(app)) "no_permission" else try {
             Tasks.await(
                 ActivityRecognition.getClient(app).requestActivityTransitionUpdates(transitionRequest(), pendingIntent(app)),
@@ -167,8 +185,13 @@ object DriveWakeRegistrar {
             else -> try {
                 val lat = java.lang.Double.longBitsToDouble(p.getLong(KEY_FENCE_LAT, 0L))
                 val lng = java.lang.Double.longBitsToDouble(p.getLong(KEY_FENCE_LNG, 0L))
+                val now = System.currentTimeMillis()
+                // Not during a trip, and a routine check does not insist more than hourly.
+                val tell = !DriveWakeService.tripHeld &&
+                    (reason != "check" || now - p.getLong(KEY_OUTSIDE_AT, 0L) > OUTSIDE_AGAIN_MS)
+                if (tell) p.edit().putLong(KEY_REARM_AT, now).commit()
                 Tasks.await(
-                    LocationServices.getGeofencingClient(app).addGeofences(fenceRequest(lat, lng), fencePendingIntent(app)),
+                    LocationServices.getGeofencingClient(app).addGeofences(fenceRequest(lat, lng, tell), fencePendingIntent(app)),
                     4, TimeUnit.SECONDS,
                 )
                 "ok"
@@ -181,27 +204,49 @@ object DriveWakeRegistrar {
         Log.i(TAG, "Re-armed: $line")
         val failed = vehicle != "ok" || (fence != "ok" && fence != "none")
         if (reason != "check" || failed) p.edit().putString(KEY_REARM_REPORT, line).commit()
+        if (fence == "failed" && reason != RETRY) retrySoon(app)
         return line
     }
 
-    /** Hourly check that both wake-ups are still there (WorkManager survives updates and reboots). */
+    /** Check every 15 minutes (the shortest Android allows; hourly until 2026-12-15) that
+     *  both wake-ups are still there and the location is on. WorkManager survives updates
+     *  and reboots; UPDATE moves phones that have the hourly one. */
     fun scheduleCheck(ctx: Context) {
         try {
             WorkManager.getInstance(ctx.applicationContext).enqueueUniquePeriodicWork(
                 REARM_WORK,
-                ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<DriveWakeCheckWorker>(1, TimeUnit.HOURS).build(),
+                ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<DriveWakeCheckWorker>(15, TimeUnit.MINUTES).build(),
             )
         } catch (e: Exception) {
-            Log.w(TAG, "Could not schedule the hourly check: $e")
+            Log.w(TAG, "Could not schedule the periodic check: $e")
+        }
+    }
+
+    /** Google Play services refuses the fence for a while after the location is switched on
+     *  or the phone restarts: try every 30 seconds or so instead of in 15 minutes. */
+    private fun retrySoon(ctx: Context) {
+        try {
+            WorkManager.getInstance(ctx).enqueueUniqueWork(
+                RETRY_WORK,
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<DriveWakeCheckWorker>()
+                    .setInitialDelay(20, TimeUnit.SECONDS)
+                    .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
+                    .setInputData(workDataOf(RETRY to true))
+                    .build(),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not schedule the retry: $e")
         }
     }
 
     fun cancelCheck(ctx: Context) {
         try {
             WorkManager.getInstance(ctx.applicationContext).cancelUniqueWork(REARM_WORK)
+            WorkManager.getInstance(ctx.applicationContext).cancelUniqueWork(RETRY_WORK)
         } catch (e: Exception) {
-            Log.w(TAG, "Could not cancel the hourly check: $e")
+            Log.w(TAG, "Could not cancel the periodic check: $e")
         }
     }
 
@@ -219,18 +264,19 @@ object DriveWakeRegistrar {
             .addOnCompleteListener { Log.i(TAG, "Activity transitions removed") }
         LocationServices.getGeofencingClient(ctx.applicationContext).removeGeofences(fencePendingIntent(ctx))
         cancelCheck(ctx)
+        LocationSwitch.unwatch(ctx)
     }
 
     /** Puts the exit fence around [lat],[lng] (replacing the previous one). */
     @SuppressLint("MissingPermission")
-    fun setFence(ctx: Context, lat: Double, lng: Double) {
+    fun setFence(ctx: Context, lat: Double, lng: Double, tellIfOutside: Boolean = true) {
         if (!hasLocationPermission(ctx)) return
         prefs(ctx).edit()
             .putLong(KEY_FENCE_LAT, java.lang.Double.doubleToRawLongBits(lat))
             .putLong(KEY_FENCE_LNG, java.lang.Double.doubleToRawLongBits(lng))
             .putLong(KEY_FENCE_AT, System.currentTimeMillis())
             .apply()
-        val request = fenceRequest(lat, lng)
+        val request = fenceRequest(lat, lng, tellIfOutside)
         val client = LocationServices.getGeofencingClient(ctx.applicationContext)
         val pi = fencePendingIntent(ctx)
         client.removeGeofences(pi).addOnCompleteListener {
@@ -248,6 +294,7 @@ object DriveWakeRegistrar {
             ctx,
             java.lang.Double.longBitsToDouble(p.getLong(KEY_FENCE_LAT, 0L)),
             java.lang.Double.longBitsToDouble(p.getLong(KEY_FENCE_LNG, 0L)),
+            tellIfOutside = false,
         )
     }
 

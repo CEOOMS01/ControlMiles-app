@@ -2,7 +2,7 @@
 // lib/logic/simple_mode.dart
 //
 // Simple mode (owner's decision, 2026-12-05). After the 15-day Premium trial,
-// or when Premium lapses, the app is not blocked: it drops to Simple mode,
+// or when the plan (Basic or Premium) lapses, the app is not blocked: it drops to Simple mode,
 // which is limited on purpose so the driver misses Premium. It is never
 // called "free".
 //   * manual trips only (Start/Stop)

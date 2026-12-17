@@ -100,6 +100,22 @@ class DiagReport {
   static final _milesAdd = RegExp(r'^miles add=([\d.]+)');
   static final _startPoint = RegExp(r'^trip start point from=(\w+)(?: meters=(\d+))?');
   static final _wake = RegExp(r'^wake source=(\w+)');
+  static final _rearmed = RegExp(r'^wake re-armed .*vehicle=(\w+) fence=(\w+)');
+  // What was switched on or off and what the app did about it (2026-12-15): always listed
+  // with the time, because it explains hours with no trips.
+  static const _switchPrefixes = [
+    'switch ',
+    'location off',
+    'location back',
+    'location permission off',
+    'no signal',
+    'signal back',
+    'no position',
+    'position faked',
+    'position real',
+    'wake denied by Android',
+    'wake ignored: detection is not armed',
+  ];
   static final _checkEnded = RegExp(r'^drive check ended (.*)$');
 
   // Lines that carry no news on their own: counted, never listed.
@@ -133,6 +149,7 @@ class DiagReport {
     required String device,
     List<GpsZone> zones = const [],
     int maxOtherLines = 40,
+    int maxSwitchLines = 60,
   }) {
     final trips = <_Trip>[];
     _Trip? open;
@@ -141,6 +158,7 @@ class DiagReport {
     DateTime? first, last;
     _Gap? pendingGap;
     final sinceLastTrip = <String>[];
+    final switches = <String>[];
 
     for (final rawLine in const LineSplitter().convert(raw)) {
       final m = _line.firstMatch(rawLine);
@@ -155,6 +173,13 @@ class DiagReport {
       first ??= t;
       last = t;
       final msg = m.group(3)!;
+
+      final ra = _rearmed.firstMatch(msg);
+      if (_switchPrefixes.any(msg.startsWith) ||
+          (ra != null && (ra.group(1) != 'ok' || (ra.group(2) != 'ok' && ra.group(2) != 'none')))) {
+        switches.add('${_date(t)} ${_hms(t)}  ${_cut(msg)}');
+        continue;
+      }
 
       final s = _start.firstMatch(msg);
       if (s != null) {
@@ -339,6 +364,14 @@ class DiagReport {
           '${_date(g.from.t)} ${_hm(g.from.t)}  ${_pt(g.from)} > ${_pt(g.to)}  ${g.straightMiles.toStringAsFixed(2)} mi',
         );
       }
+    }
+
+    if (switches.isNotEmpty) {
+      b.writeln();
+      b.writeln('=== LOCATION AND SWITCHES ===');
+      final skip = switches.length > maxSwitchLines ? switches.length - maxSwitchLines : 0;
+      if (skip > 0) b.writeln('... $skip older lines not shown');
+      switches.skip(skip).forEach(b.writeln);
     }
 
     if (other.isNotEmpty) {

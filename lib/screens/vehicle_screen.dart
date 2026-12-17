@@ -301,7 +301,7 @@ class _VehicleScreenState extends State<VehicleScreen>
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(appState.tr('premium_feature_locked_title')),
-          content: Text(appState.tr('premium_feature_locked_body')),
+          content: Text(appState.tr('premium_feature_locked_body_odometer')),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),

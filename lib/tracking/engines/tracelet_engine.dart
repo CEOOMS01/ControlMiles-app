@@ -50,7 +50,9 @@ import 'package:tracelet/tracelet.dart' as tl;
 
 import '../../i18n/app_texts.dart';
 import '../../models/gig_app.dart';
+import '../antifraud_engine.dart';
 import '../tracking_controller.dart';
+import '../gps_watchdog.dart';
 import '../location_profile.dart';
 import '../tracking_notification.dart';
 import '../../services/diag_log.dart';
@@ -206,6 +208,14 @@ class TraceletEngine {
           'mock': isMock,
           'state': TrackingController.currentState.name,
         });
+
+        // A faked point is never counted; the first real one after it starts afresh, so
+        // the stretch in between is not counted either (2026-12-15).
+        if (isMock) {
+          GpsWatchdog.onMockFix();
+        } else if (GpsWatchdog.onRealFix()) {
+          AntifraudEngine.reset();
+        }
 
         await TrackingController.processGpsTick(
           latitude: coords.latitude,
@@ -482,6 +492,14 @@ class TraceletEngine {
     final prefs = await SharedPreferences.getInstance();
     final metric = prefs.getBool('controlmiles_unit_system') ?? false;
     final lang = prefs.getString('controlmiles_lang') ?? 'en';
+    if (TrackingController.isPaused) {
+      // The engine only stays on during a pause when the location went off.
+      return TrackingNotificationLabels(
+        title: 'ControlMiles',
+        body: AppTexts.get('gps_off_title', lang),
+        showTimer: false,
+      );
+    }
     final gigId = TrackingController.currentGigApp;
     // General mode watches every drive, not a list of apps, so the idle card
     // must not say it is "listening for a gig app".
@@ -503,7 +521,7 @@ class TraceletEngine {
       hasActiveTrip: TrackingController.activeSection != null,
       miles: TrackingController.activeDistance,
       metric: metric,
-      gigAppName: gigId == null ? null : GigAppCatalog.byId(gigId).name,
+      gigAppName: gigId == null ? null : GigAppCatalog.byId(gigId).shortName,
       idleTitle: AppTexts.get('auto_detect_status_listening', lang),
       idleBody: AppTexts.get('auto_detect_status_listening_subtitle', lang),
       tripBody: AppTexts.get('tracking_notif_recording', lang),

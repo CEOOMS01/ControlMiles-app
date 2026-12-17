@@ -48,8 +48,22 @@ class CmDriveWakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 }
                 result.success(true)
             }
+            // The app saw the phone's location switch (LocationSwitch acts once per change).
+            "locationSwitched" -> {
+                val on = call.argument<Boolean>("on") ?: true
+                val trip = call.argument<Boolean>("trip") ?: false
+                Thread {
+                    try {
+                        LocationSwitch.changed(ctx, on, "app", trip)
+                    } catch (e: Exception) {
+                        android.util.Log.w("CmDriveWake", "Location switch failed: $e")
+                    }
+                }.start()
+                result.success(null)
+            }
+            "takeLocationLog" -> result.success(LocationSwitch.takeLog(ctx))
             "isArmed" -> result.success(DriveWakeRegistrar.isArmed(ctx))
-            // The last re-arm after an update or reboot (or a failed hourly one), once.
+            // The last re-arm after an update or reboot (or a failed periodic one), once.
             "rearmReport" -> result.success(DriveWakeRegistrar.takeRearmReport(ctx))
             // A trip needs the engine kept alive (the app, or Tracelet with no engine).
             "startEngine" -> {
@@ -63,7 +77,7 @@ class CmDriveWakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     result.error("start_failed", e.message, null)
                 }
             }
-            // What woke the app ("vehicle" or "fence") and where the phone was parked.
+            // What woke the app (see WakeInfo in drive_wake.dart) and where the phone was parked.
             "wakeInfo" -> {
                 val a = DriveWakeRegistrar.anchor(ctx)
                 result.success(

@@ -1,13 +1,14 @@
 import 'package:controlmiles/data/irs_rates.dart';
 import 'package:controlmiles/models/session_section.dart';
 import 'package:controlmiles/models/tracking_session.dart';
+import 'package:controlmiles/models/trip_toll.dart';
 import 'package:controlmiles/models/vehicle.dart';
 import 'package:controlmiles/services/report_service.dart';
 import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:flutter_test/flutter_test.dart';
 
 const _header = 'Date,Start time,End time,Duration,Category,App,Start address,End address,Miles,Rate,Value,'
-    'Vehicle,Odometer start,Odometer end,Notes,Trip ID';
+    'Vehicle,Odometer start,Odometer end,Notes,Trip ID,Tolls,Tolls reimbursed';
 
 final _range = DateTimeRange(start: DateTime(2026, 11, 1), end: DateTime(2026, 11, 30));
 
@@ -57,6 +58,7 @@ String _csv(
   List<Vehicle> vehicles = const [],
   double? checkpointStart,
   double? checkpointEnd,
+  List<TripToll> tolls = const [],
 }) =>
     ReportService.buildCsv(
       sessions: trips,
@@ -66,6 +68,7 @@ String _csv(
       vehiclesUsed: vehicles,
       periodCheckpointStart: checkpointStart,
       periodCheckpointEnd: checkpointEnd,
+      tolls: tolls,
     );
 
 List<String> _lines(String csv) => csv.split('\r\n')..removeLast();
@@ -91,7 +94,7 @@ void main() {
     expect(
       lines[1],
       '2026-11-08,18:04,18:09,1:02:05,Business,Roadie,A Street,B Street,0.92,${rate.toStringAsFixed(3)},'
-      '${(0.923 * rate).toStringAsFixed(2)},,,,,ABCDEF12',
+      '${(0.923 * rate).toStringAsFixed(2)},,,,,ABCDEF12,,',
     );
     expect(lines[2], startsWith('2026-11-08,18:09,18:14,1:02:05,Business,Uber,B Street,C Street,3.30,'));
   });
@@ -187,6 +190,30 @@ void main() {
       Vehicle(id: 'v1', ownerUserId: 'u', make: 'Toyota', model: 'Sienna', year: 2019),
     ]));
     expect(lines[1], contains(',2019 Toyota Sienna,'));
+  });
+
+  test('tolls go on the line of their app; reimbursed ones apart, other trips out', () {
+    TripToll toll(String section, double amount, {bool back = false}) => TripToll(
+        id: '$section$amount', sessionId: 't1', sectionId: section, amount: amount, paidOn: t, reimbursed: back);
+    final lines = _lines(_csv([
+      _trip('t1', t),
+    ], {
+      't1': [
+        _segment('t1', 'uber', t, 0.005),
+        _segment('t1', 'roadie', t.add(const Duration(minutes: 5)), 3),
+        _segment('t1', 'custom', t.add(const Duration(minutes: 9)), 2, purpose: 'personal'),
+      ],
+    }, tolls: [
+      toll('t1-roadie', 4.10),
+      toll('t1-roadie', 2.05),
+      toll('t1-roadie', 8, back: true),
+      toll('t1-uber', 1.25), // Its segment has no line: goes on the trip's first one.
+      toll('t1-custom', 3), // Personal now: not counted.
+      toll('another-trip', 99),
+    ]));
+    expect(lines, hasLength(3));
+    expect(lines[1], endsWith(',T1,7.40,8.00'.replaceFirst('T1', 't1')));
+    expect(lines[2], endsWith(',t1,,'));
   });
 
   test('no trips is just the header', () {

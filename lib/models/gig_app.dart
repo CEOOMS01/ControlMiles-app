@@ -14,6 +14,9 @@ import 'package:flutter/material.dart';
 @immutable
 class GigApp {
   final String id;
+
+  /// The full name: only in the reports (screen, PDF, CSV), where the record needs it.
+  /// Everywhere else use [shortName].
   final String name;
   final IconData icon;
   final Color color;
@@ -24,6 +27,40 @@ class GigApp {
     required this.icon,
     required this.color,
   });
+
+  /// What the app shows on its screens and notifications (owner's decision, 2026-12-15):
+  /// the first letters, never the platform's whole name, so ControlMiles does not read as
+  /// part of it or endorsed by it.
+  String get shortName =>
+      _shortNames[id] ?? (id == 'custom' || name.length < 6 ? name : name.substring(0, 5));
+
+  static const _shortNames = {
+    'uber': 'Ube',
+    'lyft': 'Lyf',
+    'empower': 'Empow',
+    'amazon': 'Amaz Fl',
+    'uber_eats': 'Ube Ea',
+    'doordash': 'Doord',
+    'instacart': 'Instac',
+    'roadie': 'Roadi',
+    'shipt': 'Ship',
+    'veho': 'Veh',
+    'jitsu': 'Jits',
+    'walmart_spark': 'Spark Dr',
+    'grubhub': 'Grubh',
+    'gopuff': 'Gopuf',
+    'curb': 'Cur',
+    'point_pickup': 'Point Pi',
+    'skipcart': 'Skipc',
+    'dispatch': 'Dispa',
+    'deliverthat': 'Deliv',
+    'wingz': 'Wing',
+    'hopskipdrive': 'Hopsk',
+    'alto': 'Alt',
+    'goshare': 'Gosha',
+    'courial': 'Couri',
+    'curri': 'Curr',
+  };
 }
 
 class GigAppCatalog {

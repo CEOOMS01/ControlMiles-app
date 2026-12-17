@@ -32,8 +32,8 @@ class PlanGrace {
   /// How long automatic trips keep working after the server first reports no Premium.
   static const Duration grace = Duration(days: 3);
 
-  /// [answered]: the server returned the profile row. [entitled]: the row's
-  /// `premium_entitled` (null when the field is missing or not a boolean).
+  /// [answered]: the server returned the profile row. [entitled]: whether it has a plan with
+  /// automatic trips, Basic or Premium since 2026-12-15 (null when the row does not say).
   /// [cachedEntitled]: what the phone last saw. [lapseSince]: when the server first
   /// said "not Premium" (null while it has not).
   static PlanVerdict decide({

@@ -36,6 +36,7 @@ import 'services/notification_service.dart';
 // Screens & Views
 import 'services/startup_router.dart';
 import 'widgets/brand_loader.dart';
+import 'widgets/active_device_gate.dart';
 import 'widgets/update_gate.dart';
 import 'views/welcome_page.dart';
 import 'screens/login_screen.dart';
@@ -49,6 +50,7 @@ import 'screens/reports_screen.dart';
 import 'screens/settings_screen.dart';
 import 'views/my_work_screen.dart';
 import 'screens/subscription_screen.dart';
+import 'screens/tolls_screen.dart';
 import 'screens/vehicle_screen.dart';
 
 // GlobalKey usado por NotificationService para navegar a Reports cuando se
@@ -309,7 +311,16 @@ class _ControlMilesAppState extends State<ControlMilesApp> {
           child: Directionality(
             textDirection: appState.currentLanguage.textDirection,
             // Every new version is a required update (widgets/update_gate.dart).
-            child: UpdateGate(child: child!),
+            child: UpdateGate(
+              // And one phone at a time records trips (widgets/active_device_gate.dart).
+              child: ActiveDeviceGate(
+                onSignOut: () async {
+                  await appState.signOutAndClear();
+                  navigatorKey.currentState?.pushNamedAndRemoveUntil(AppRoutes.login, (_) => false);
+                },
+                child: child!,
+              ),
+            ),
           ),
         );
       },
@@ -502,6 +513,7 @@ final Map<String, WidgetBuilder> _appRoutes = {
   AppRoutes.reports: (_) => const ReportsScreen(),
   AppRoutes.history: (_) => const TripsScreen(),
   AppRoutes.settings: (_) => const ProfileScreen(),
+  AppRoutes.tolls: (_) => const TollsScreen(),
   AppRoutes.myWork: (_) => const MyWorkScreen(),
   AppRoutes.accountTracking: (_) => const SettingsScreen(section: AccountSection.tracking),
   AppRoutes.vehiclesReports: (_) => const SettingsScreen(section: AccountSection.vehiclesReports),

@@ -37,4 +37,48 @@ void main() {
     expect(TripStartPoint.parse('bad'), isNull);
     expect(TripStartPoint.parse(null), isNull);
   });
+  group('after a drive check saw the car leave (2026-12-17)', () {
+    // Parked, then the fence moved 1.9 km on while driving; the trip began 1.7 km past it.
+    const parking = (39.2490, -76.6410);
+    const movedFence = (39.2620, -76.6590);
+    const fix = (39.2720, -76.6710);
+
+    test('the parking spot wins over a fence that moved', () {
+      expect(
+        TripStartPoint.choose(
+          parking: parking,
+          fence: movedFence,
+          lat: fix.$1,
+          lng: fix.$2,
+          sinceParkingLeft: const Duration(minutes: 5),
+        ),
+        parking,
+      );
+    });
+
+    test('without that check the old rule keeps the fence', () {
+      expect(TripStartPoint.choose(parking: parking, fence: movedFence, lat: fix.$1, lng: fix.$2), movedFence);
+    });
+
+    test('a distance the time does not allow keeps the fence', () {
+      // 3.6 km in 0 s + the one-minute slack is over 45 m/s.
+      expect(
+        TripStartPoint.choose(
+          parking: parking,
+          fence: movedFence,
+          lat: fix.$1,
+          lng: fix.$2,
+          sinceParkingLeft: Duration.zero,
+        ),
+        movedFence,
+      );
+    });
+
+    test('never past 8 km', () {
+      expect(
+        TripStartPoint.choose(parking: (39.124, -76.934), lat: fix.$1, lng: fix.$2, sinceParkingLeft: const Duration(minutes: 14)),
+        isNull,
+      );
+    });
+  });
 }

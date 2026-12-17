@@ -78,6 +78,15 @@ class PermissionReportService {
     }
   }
 
+  /// "samsung SM-S926U": how the driver can tell one phone from another.
+  static Future<String?> deviceModel() async {
+    try {
+      return (await _device()).model;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<({String os, String model})> _device() async {
     final plugin = DeviceInfoPlugin();
     if (Platform.isAndroid) {

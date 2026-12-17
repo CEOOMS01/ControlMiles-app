@@ -24,8 +24,10 @@ import 'driver_safety_monitor.dart';
 import '../services/speed_limit_service.dart';
 import '../services/trip_address_service.dart';
 import 'background_gps_service.dart';
+import 'first_trip.dart';
 import 'gps_watchdog.dart';
 import 'drive_wake.dart';
+import '../services/active_device_service.dart';
 import '../services/diag_log.dart';
 import 'route_recorder.dart';
 import 'trip_inactivity.dart';
@@ -175,6 +177,10 @@ class TrackingController {
   // GETTERS
   // ============================================================
   static double get activeDistance => _totalSectionMiles;
+
+  /// The whole trip, earlier apps included (never less than the current app's miles).
+  static double get tripDistance =>
+      _totalSessionMiles > _totalSectionMiles ? _totalSessionMiles : _totalSectionMiles;
   static bool get isPaused => currentState == TrackingState.paused;
   static bool get isRunning => currentState == TrackingState.running;
 
@@ -213,6 +219,8 @@ class TrackingController {
     _rejectedGpsTicks = 0;
     _minDrivingSignatureScore = 1.0;
     _runSegmentStartedAt = null;
+    _offGap = null;
+    _activeSyncPending = false;
     livePosition.value = null;
     liveRoute.value = const [];
     _liveHeartbeat?.cancel();
@@ -677,25 +685,38 @@ class TrackingController {
   // sobre un viaje que en realidad ya se pausó bien).
   /// [reason]: who paused it, saved on the segment (sections.pause_reason) and in the
   /// audit trail: [TripPauseReason.manual] (the driver) or what the phone saw.
-  static Future<bool> pauseTracking({String reason = TripPauseReason.manual}) async {
+  /// [automatic]: the phone pauses it (the location went off). Without a connection the
+  /// pause still happens on the phone; the server gets the state later.
+  /// [keepEngine]: leave the GPS engine on. With the location off it uses nothing, and
+  /// carrying on later does not need Android's leave to start it from the background.
+  static Future<bool> pauseTracking({
+    String reason = TripPauseReason.manual,
+    bool automatic = false,
+    bool keepEngine = false,
+  }) async {
     if (currentState != TrackingState.running) return false;
 
     try {
-      await BackgroundGpsService.stopTracking();
+      if (!keepEngine) await BackgroundGpsService.stopTracking();
 
       if (activeSection != null) {
         final elapsedSeconds = elapsedSectionDuration.inSeconds;
 
-        await Supabase.instance.client
-            .from('session_sections')
-            .update({
-              'section_status': 'paused',
-              'pause_reason': reason,
-              'total_miles': _totalSectionMiles,
-              'total_duration_seconds': elapsedSeconds,
-              'end_time': DateTime.now().toUtc().toIso8601String(),
-            })
-            .eq('id', activeSection!.id);
+        try {
+          await Supabase.instance.client
+              .from('session_sections')
+              .update({
+                'section_status': 'paused',
+                'pause_reason': reason,
+                'total_miles': _totalSectionMiles,
+                'total_duration_seconds': elapsedSeconds,
+                'end_time': DateTime.now().toUtc().toIso8601String(),
+              })
+              .eq('id', activeSection!.id);
+        } catch (e) {
+          if (!automatic) rethrow;
+          _logError('PAUSE_SYNC_LATER', e.toString());
+        }
 
         activeSection = activeSection!.copyWith(
           status: 'paused',
@@ -709,6 +730,8 @@ class TrackingController {
       // Se apaga el reloj de manejo activo — la duración ya quedó bancada
       // arriba en activeSection.totalDurationSeconds.
       _runSegmentStartedAt = null;
+      // The engine's own notice stays up: it must say paused, not recording.
+      if (keepEngine) unawaited(BackgroundGpsService.resyncNotification());
 
       // Efectos secundarios best-effort: si fallan, la pausa YA es real
       // (GPS frenado + DB actualizada + currentState movido arriba), así
@@ -751,15 +774,25 @@ class TrackingController {
   // nunca se alcanzaba). Fuga de recurso silenciosa. Ahora la DB va
   // PRIMERO: si falla, no se toca GPS ni el reloj de manejo activo --
   // nada que revertir.
-  static Future<bool> resumeTracking() async {
+  /// [locationOffSince]: the phone resumes it by itself because the location is back
+  /// (GpsWatchdog). Without a connection it resumes all the same and the server gets the
+  /// state with the next miles; the stretch not recorded is written to the audit trail.
+  static Future<bool> resumeTracking({DateTime? locationOffSince}) async {
     if (currentState != TrackingState.paused) return false;
     if (activeSessionId == null || activeSection == null) return false;
 
     try {
-      await Supabase.instance.client
-          .from('session_sections')
-          .update({'section_status': 'active', 'end_time': null, 'pause_reason': null})
-          .eq('id', activeSection!.id);
+      try {
+        await Supabase.instance.client
+            .from('session_sections')
+            .update(_activeAgain)
+            .eq('id', activeSection!.id);
+        _activeSyncPending = false;
+      } catch (e) {
+        if (locationOffSince == null) rethrow;
+        _activeSyncPending = true;
+        _logError('RESUME_SYNC_LATER', e.toString());
+      }
 
       // Solo tras confirmar la DB se arranca GPS real y el reloj de
       // manejo activo. La base confirmada (activeSection.totalDurationSeconds,
@@ -815,6 +848,12 @@ class TrackingController {
       // El reset limpia el baseline: el primer tick post-resume solo establece
       // la nueva posición de partida sin sumar distancia, igual que ocurre en
       // startNewSection() y switchSection().
+      if (locationOffSince != null) {
+        final lat = AntifraudEngine.lastLat;
+        final lng = AntifraudEngine.lastLng;
+        final last = lat != null && lng != null ? (lat: lat, lng: lng) : await _lastKnownFix();
+        _offGap = (since: locationOffSince, lat: last?.lat, lng: last?.lng);
+      }
       AntifraudEngine.reset();
       DriverSafetyMonitor.reset();
 
@@ -826,6 +865,8 @@ class TrackingController {
 
       currentState = TrackingState.running;
       unawaited(TripInactivity.reset());
+      // The engine's notice was written while the trip was still paused.
+      if (locationOffSince != null) unawaited(BackgroundGpsService.resyncNotification());
 
       // Efectos secundarios best-effort: el resume real ya sucedió arriba.
       try {
@@ -855,6 +896,61 @@ class TrackingController {
       return false;
     }
   }
+
+  static const Map<String, Object?> _activeAgain = {
+    'section_status': 'active',
+    'end_time': null,
+    'pause_reason': null,
+  };
+
+  // The trip resumed by itself with no connection: the server still says paused.
+  static bool _activeSyncPending = false;
+
+  // The location was off since then, last seen there; used once, by the first point after.
+  static ({DateTime since, double? lat, double? lng})? _offGap;
+
+  /// audit_events.event_type of a stretch with the location off (shown in the trip).
+  static const String locationGapEvent = 'LOCATION_OFF_GAP';
+
+  /// The first real point after the location came back: how long and how far the trip was
+  /// not recorded. Only written down, never added to the miles.
+  static void _noteOffGap(double lat, double lng) {
+    final gap = _offGap;
+    final sessionId = activeSessionId;
+    _offGap = null;
+    if (gap == null || sessionId == null) return;
+    final miles = gap.lat == null ? null : _calculateHaversine(gap.lat!, gap.lng!, lat, lng) / 1609.34;
+    unawaited(_auditOffGap(sessionId, activeSection?.id, gap.since, miles));
+  }
+
+  static Future<void> _auditOffGap(String sessionId, String? sectionId, DateTime since, double? miles) async {
+    final minutes = DateTime.now().difference(since).inMinutes;
+    DiagLog.add('location off gap', {'min': minutes, 'straight_mi': miles?.toStringAsFixed(2) ?? 'unknown'});
+    try {
+      await AuditService.logEvent(
+        sessionId: sessionId,
+        sectionId: sectionId,
+        eventType: locationGapEvent,
+        payload: {
+          'from': since.toUtc().toIso8601String(),
+          'minutes': minutes,
+          if (miles != null) 'straight_miles': double.parse(miles.toStringAsFixed(2)),
+        },
+      );
+    } catch (e) {
+      _logError('OFF_GAP_AUDIT_ERROR', e.toString());
+    }
+  }
+
+  /// The location came back long after it went off: the paused trip ends at the moment it
+  /// went off. The engine stays on for the drive check that follows, and the car is no
+  /// longer known to be where that trip ended, so the next trip does not start there.
+  static Future<bool> closeAfterLocationOff({required DateTime offSince}) => stopTracking(
+        endedAt: offSince,
+        reason: TripEndReason.interrupted,
+        keepEngine: true,
+        forgetParking: true,
+      );
 
   // ============================================================
   // SWITCH SECTION
@@ -1008,10 +1104,24 @@ class TrackingController {
     bool askPurposeInApp = false,
     DateTime? endedAt,
     String reason = TripEndReason.manual,
+    bool keepEngine = false,
+    bool forgetParking = false,
   }) async {
     _stopsInProgress++;
     try {
-      return await _stopTrackingNow(askPurposeInApp: askPurposeInApp, endedAt: endedAt, reason: reason);
+      final stopped = await _stopTrackingNow(
+        askPurposeInApp: askPurposeInApp,
+        endedAt: endedAt,
+        reason: reason,
+        keepEngine: keepEngine,
+        forgetParking: forgetParking,
+      );
+      // A trip closed for not moving has its own notice, which this one replaces
+      // (TripInactivity.check). The others have none.
+      if (stopped && !lastStopDiscarded && reason != TripEndReason.still) {
+        unawaited(FirstTrip.congratulate());
+      }
+      return stopped;
     } finally {
       _stopsInProgress--;
     }
@@ -1021,6 +1131,8 @@ class TrackingController {
     bool askPurposeInApp = false,
     DateTime? endedAt,
     String reason = TripEndReason.manual,
+    bool keepEngine = false,
+    bool forgetParking = false,
   }) async {
     if (currentState == TrackingState.idle || activeSessionId == null) {
       // BUG FIX: this guard used to return false completely silently --
@@ -1036,7 +1148,7 @@ class TrackingController {
     }
 
     try {
-      await BackgroundGpsService.stopTracking();
+      if (!keepEngine) await BackgroundGpsService.stopTracking();
 
       final sectionClosed = await endCurrentSection(endedAt: endedAt);
       if (!sectionClosed) {
@@ -1145,8 +1257,9 @@ class TrackingController {
 
       _resetState();
 
-      // Nothing may keep the GPS (and its notice) on once the trip is over.
-      await BackgroundGpsService.stopTracking();
+      // Nothing may keep the GPS (and its notice) on once the trip is over, except the
+      // drive check that comes right after (which turns it off itself).
+      if (!keepEngine) await BackgroundGpsService.stopTracking();
 
       // Route drawing of the last segment (the trip's earlier segments were
       // sent at each switch). A discarded trip has nothing to draw.
@@ -1168,6 +1281,7 @@ class TrackingController {
       DiagLog.add('trip stopped', {'by': reason, 'discarded': discarded, 'miles': _lastLoggedStopMiles.toStringAsFixed(3)});
       // The car is parked here: the next exit fence goes on the trip's own end point
       // (precise GPS), or where the phone is if there is none.
+      if (forgetParking) await TrackingController.forgetParking();
       final parkedAt = await _savedParking();
       unawaited(DriveWake.refreshFence(lat: parkedAt?.$1, lng: parkedAt?.$2));
       // A General trip has no purpose yet: ask once it is over. Closed from the
@@ -1261,8 +1375,12 @@ class TrackingController {
         'GPS_TICK_REJECTED',
         '${result.reason} (score: ${result.drivingSignatureScore})',
       );
+      if (result.reason == AntifraudEngine.relocatedReason) {
+        unawaited(_auditJump(prevLat, prevLng, latitude, longitude));
+      }
       return;
     }
+    if (_offGap != null) _noteOffGap(latitude, longitude);
 
     // Real-time self-map (DriverOperationsScreen) -- only fed with ticks
     // that already passed the antifraud check above, same trust boundary
@@ -1293,18 +1411,26 @@ class TrackingController {
       var startLng = longitude;
       try {
         final taken = await _takeTripAnchor(activeSection!.startTime);
-        final anchor = taken?.$1;
+        final anchor = taken?.point;
         // Automatic trips start where the car was parked (2026-11-10, see
         // trip_start_point.dart); a trip started by hand starts where the driver is.
         // After a walk away from the fence the walk's end is the start, not the old
         // parking spot (2026-12-06).
         final automatic = startedViaAutoDetect || anchor != null;
-        final afterWalk = taken?.$2 ?? false;
+        final afterWalk = taken?.afterWalk ?? false;
         final parking = automatic && !afterWalk ? await _lastParking(activeSection!.startTime) : null;
-        final from = TripStartPoint.choose(parking: parking, fence: anchor, lat: latitude, lng: longitude);
+        final left = await _takeParkingLeft();
+        final from = TripStartPoint.choose(
+          parking: parking,
+          fence: anchor,
+          lat: latitude,
+          lng: longitude,
+          sinceFenceExit: taken?.sinceExit,
+          sinceParkingLeft: parking == null ? null : left,
+        );
         if (from != null) {
           final meters = TripStartPoint.meters(from.$1, from.$2, latitude, longitude);
-          DiagLog.add('trip start point', {'from': from == parking ? 'parking' : 'fence', 'meters': meters.round()});
+          DiagLog.add('trip start point', {'from': from == parking ? 'parking' : 'fence', 'meters': meters.round(), if (left != null) 'car_left_min': left.inMinutes});
           startLat = from.$1;
           startLng = from.$2;
           // The drawn route starts there too, not at the first GPS point (2026-11-11:
@@ -1381,6 +1507,25 @@ class TrackingController {
     }
   }
 
+  /// A far jump that stayed: the trip goes on from the new place, the distance is not
+  /// counted, and the audit trail keeps how far it was.
+  static Future<void> _auditJump(double? fromLat, double? fromLng, double lat, double lng) async {
+    final sessionId = activeSessionId;
+    if (sessionId == null || fromLat == null || fromLng == null) return;
+    try {
+      await AuditService.logEvent(
+        sessionId: sessionId,
+        sectionId: activeSection?.id,
+        eventType: 'GPS_JUMP_IGNORED',
+        payload: {
+          'miles': double.parse((_calculateHaversine(fromLat, fromLng, lat, lng) / 1609.34).toStringAsFixed(2)),
+        },
+      );
+    } catch (e) {
+      _logError('JUMP_AUDIT_ERROR', e.toString());
+    }
+  }
+
   /// Straight-line meters from the parking spot to the first GPS point when they are
   /// far enough apart to be real movement (30 m) and close enough to be the same
   /// drive (2.5 km, about two minutes at highway speed); otherwise null.
@@ -1391,12 +1536,65 @@ class TrackingController {
 
   static const _parkingPrefKey = 'controlmiles_last_parking';
 
+  /// The phone moved without its location: the car is not known to be there any more.
+  static Future<void> forgetParking() async {
+    try {
+      await (await SharedPreferences.getInstance()).remove(_parkingPrefKey);
+    } catch (_) {}
+  }
+
   /// Where the car was left when the last trip closed, for a trip that just began.
   static Future<(double, double)?> _lastParking(DateTime sectionStart) async {
     if (DateTime.now().difference(sectionStart) > const Duration(minutes: 4)) return null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     return TripStartPoint.parse(prefs.getString(_parkingPrefKey));
+  }
+
+  static const _parkingLeftPrefKey = 'controlmiles_parking_left_at';
+
+  /// How long a "the car left its parking spot" mark stays useful: the gig-app window.
+  static const Duration parkingLeftValid = Duration(minutes: 15);
+
+  /// A drive check saw the car drive off without starting a trip (see
+  /// AutoTripDetectionService): the next trip, if it starts soon, begins at the
+  /// parking spot even after the fence has moved.
+  static Future<void> markParkingLeft(DateTime at) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      // Only the first check after the car was parked: that is when it left.
+      if (prefs.getString(_parkingLeftPrefKey) != null) {
+        final old = int.tryParse(prefs.getString(_parkingLeftPrefKey)!);
+        if (old != null && DateTime.now().millisecondsSinceEpoch - old <= parkingLeftValid.inMilliseconds) return;
+      }
+      await prefs.setString(_parkingLeftPrefKey, '${at.millisecondsSinceEpoch}');
+    } catch (_) {}
+  }
+
+  /// Time since the car was seen leaving its parking spot, once, or null when there is
+  /// no such mark, it is older than [parkingLeftValid] or the parking spot is newer.
+  static Future<Duration?> _takeParkingLeft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final raw = prefs.getString(_parkingLeftPrefKey);
+      if (raw == null) return null;
+      await prefs.remove(_parkingLeftPrefKey);
+      return parkingLeftAge(
+        leftAtMs: int.tryParse(raw),
+        parkedAtMs: int.tryParse(prefs.getString(_parkingPrefKey)?.split(',').elementAtOrNull(2) ?? ''),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  static Duration? parkingLeftAge({int? leftAtMs, int? parkedAtMs, required int nowMs}) {
+    if (leftAtMs == null || parkedAtMs == null || parkedAtMs > leftAtMs) return null;
+    final age = Duration(milliseconds: nowMs - leftAtMs);
+    return age.isNegative || age > parkingLeftValid ? null : age;
   }
 
   /// The end point the trip that just closed saved (within the last 2 minutes), or null.
@@ -1414,7 +1612,9 @@ class TrackingController {
 
   /// The parking spot saved when the phone woke up for this trip (see
   /// AutoTripDetectionService.onWake), once, and only for a trip that just began.
-  static Future<((double, double), bool)?> _takeTripAnchor(DateTime sectionStart) async {
+  static Future<({(double, double) point, bool afterWalk, Duration? sinceExit})?> _takeTripAnchor(
+    DateTime sectionStart,
+  ) async {
     if (DateTime.now().difference(sectionStart) > const Duration(minutes: 4)) return null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
@@ -1428,9 +1628,12 @@ class TrackingController {
     final savedAt = int.tryParse(p[2]);
     if (lat == null || lng == null || savedAt == null) return null;
     // Saved for THIS wake-up, a few minutes before the trip got going.
-    if (DateTime.now().millisecondsSinceEpoch - savedAt > const Duration(minutes: 6).inMilliseconds) return null;
-    // A fourth field "walk": the start is where a walk ended (see WalkBeforeDrive).
-    return ((lat, lng), p.length > 3 && p[3] == 'walk');
+    final age = Duration(milliseconds: DateTime.now().millisecondsSinceEpoch - savedAt);
+    if (age > const Duration(minutes: 6)) return null;
+    // A fourth field: "walk", the start is where a walk ended (see WalkBeforeDrive);
+    // "exit", the phone really was inside that fence until that moment.
+    final tag = p.length > 3 ? p[3] : '';
+    return (point: (lat, lng), afterWalk: tag == 'walk', sinceExit: tag == 'exit' ? age : null);
   }
 
   // ============================================================
@@ -1652,6 +1855,14 @@ class TrackingController {
         _resetState();
         return;
       }
+      if (await _recordingOnAnotherPhone(session)) {
+        // The same account on a second phone (2026-12-15): that trip is the other
+        // phone's. Picking it up here would mix two cars in one trip.
+        DiagLog.add('open trip left alone: another phone is recording it');
+        _lastTickDbNoTripAt = DateTime.now();
+        _resetState();
+        return;
+      }
       _lastTickDbNoTripAt = null;
 
       activeSessionId = session['id'];
@@ -1714,6 +1925,40 @@ class TrackingController {
       _resetState();
     }
   }
+
+  /// A trip started by another phone and written to in the last half hour (a paused trip
+  /// writes nothing). An older one is a trip that phone lost (broken, reinstalled): whoever
+  /// is in use may pick it up. claim_active_device uses the same half hour.
+  static const Duration otherPhoneQuiet = Duration(minutes: 30);
+
+  static bool isOtherPhonesTrip({
+    required String? tripDevice,
+    required String thisDevice,
+    required DateTime? lastWrite,
+    required DateTime now,
+  }) =>
+      tripDevice != null &&
+      tripDevice != thisDevice &&
+      lastWrite != null &&
+      now.difference(lastWrite) < otherPhoneQuiet;
+
+  /// The miles of a trip in progress are saved on its section; the session row itself stays
+  /// as it was when the trip started, so both are looked at.
+  static DateTime? lastWriteOf(Map<String, dynamic> session) {
+    DateTime? last;
+    for (final row in [session, ...(session['session_sections'] as List? ?? const [])]) {
+      final at = DateTime.tryParse((row as Map)['updated_at'] as String? ?? '');
+      if (at != null && (last == null || at.isAfter(last))) last = at;
+    }
+    return last;
+  }
+
+  static Future<bool> _recordingOnAnotherPhone(Map<String, dynamic> session) async => isOtherPhonesTrip(
+        tripDevice: session['device_id'] as String?,
+        thisDevice: await ActiveDeviceService.deviceId(),
+        lastWrite: lastWriteOf(session),
+        now: DateTime.now(),
+      );
 
   static Future<bool> _hydrateSectionFromDb(String sectionId) async {
     try {
@@ -1836,7 +2081,10 @@ class TrackingController {
       // guardaba al pausar. Una sección que nunca se pausó quedaba con 0
       // para siempre. Ahora se calcula igual que en pauseTracking.
       // The time parked before the phone closed the trip is not driving time.
-      final idle = endedAt == null ? Duration.zero : DateTime.now().difference(endedAt);
+      // (A paused trip's clock already stopped: there is nothing to take off.)
+      final idle = endedAt == null || currentState != TrackingState.running
+          ? Duration.zero
+          : DateTime.now().difference(endedAt);
       final elapsedSeconds = (elapsedSectionDuration - idle).inSeconds.clamp(0, 1 << 31);
 
       // BUG FIX: end_latitude/end_longitude nunca se llenaban en el flujo
@@ -1901,6 +2149,8 @@ class TrackingController {
         try {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString(_parkingPrefKey, '$endLat,$endLng,${DateTime.now().millisecondsSinceEpoch}');
+          // A new parking spot: an old "the car left" mark is about the one before.
+          await prefs.remove(_parkingLeftPrefKey);
         } catch (e) {
           _logError('PARKING_SAVE_ERROR', e.toString());
         }
@@ -1957,8 +2207,9 @@ class TrackingController {
       try {
         await Supabase.instance.client
             .from("session_sections")
-            .update({"total_miles": _totalSectionMiles})
+            .update({"total_miles": _totalSectionMiles, if (_activeSyncPending) ..._activeAgain})
             .eq("id", section.id);
+        _activeSyncPending = false;
       } catch (e) {
         _logError('MILES_SYNC_ERROR', e.toString());
       }

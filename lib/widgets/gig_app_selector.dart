@@ -114,7 +114,7 @@ class GigAppSelector extends StatelessWidget {
                   iconSize: 20,
                   color: Colors.white,
                   icon: Icon(
-                    appState.premiumEntitled
+                    appState.hasPlan
                         ? Icons.tune_rounded
                         : Icons.lock_outline_rounded,
                   ),
@@ -254,7 +254,7 @@ class GigAppSelector extends StatelessWidget {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                app.name,
+                                app.shortName,
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 10,
@@ -292,16 +292,16 @@ class GigAppSelector extends StatelessWidget {
     );
   }
 
-  // Premium: choose which apps the carousel (and auto-detect) shows.
+  // Basic and Premium: choose which apps the carousel (and auto-detect) shows.
   void _openAppPicker(BuildContext context, AppState appState) {
-    if (appState.premiumEntitled) {
+    if (appState.hasPlan) {
       showGigAppShiftSelectorSheet(context);
       return;
     }
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(appState.tr('premium_feature_locked_title')),
+        title: Text(appState.tr('plan_needed_title')),
         content: Text(appState.tr('premium_feature_locked_body_apps')),
         actions: [
           TextButton(

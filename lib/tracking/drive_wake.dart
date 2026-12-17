@@ -20,12 +20,15 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auto_trip_detection_service.dart';
+import 'background_gps_service.dart';
 import 'tracking_controller.dart';
 import '../services/diag_log.dart';
 
 /// What woke the app and where the phone was parked.
 class WakeInfo {
-  /// "vehicle" (Android said it entered a vehicle) or "fence" (it left the fence).
+  /// "vehicle" (Android said it entered a vehicle), "fence" (it left the fence),
+  /// "outside" (the fence was put back and the phone was already out of it) or
+  /// "location" (the phone's location was switched on again).
   final String source;
   final double? lat;
   final double? lng;
@@ -76,7 +79,7 @@ class DriveWake {
   }
 
   /// The last time Android put the wake-ups back by itself after an app update or a
-  /// reboot (or an hourly check that failed): "reason,atMillis,vehicle,fence", once.
+  /// reboot (or a periodic check that failed): "reason,atMillis,vehicle,fence", once.
   static Future<String?> rearmReport() async {
     if (!isSupported) return null;
     try {
@@ -84,6 +87,36 @@ class DriveWake {
     } catch (e) {
       debugPrint('[DriveWake] rearmReport failed: $e');
       return null;
+    }
+  }
+
+  /// The phone's location was switched on or off, as the app saw it. The native side may
+  /// have seen it first (it also works with the app closed) and acts only once. With no
+  /// trip open it tells the driver and, when it is back, checks for a drive.
+  static Future<void> locationSwitched({required bool on, required bool tripOpen}) async {
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod('locationSwitched', {'on': on, 'trip': tripOpen});
+    } catch (e) {
+      debugPrint('[DriveWake] locationSwitched failed: $e');
+    }
+    await logLocationSwitches();
+  }
+
+  /// Moves what the native side noted ("on,atMillis,by" per change) to the diagnostic log.
+  static Future<void> logLocationSwitches() async {
+    if (!isSupported) return;
+    try {
+      final raw = await _channel.invokeMethod<String>('takeLocationLog');
+      for (final e in (raw ?? '').split(';')) {
+        final p = e.split(',');
+        final ms = p.length < 3 ? null : int.tryParse(p[1]);
+        if (ms == null) continue;
+        final at = DateTime.fromMillisecondsSinceEpoch(ms).toIso8601String().substring(0, 19);
+        unawaited(DiagLog.add('switch location ${p[0]}', {'at': at, 'seen_by': p[2]}));
+      }
+    } catch (e) {
+      debugPrint('[DriveWake] takeLocationLog failed: $e');
     }
   }
 
@@ -134,6 +167,7 @@ class TripHost {
     await TrackingController.initializeOrRecover();
     await _reportDeniedWake();
     await _reportRearm();
+    await DriveWake.logLocationSwitches();
     // The service may have started this engine for a drive check.
     try {
       if (await _bg.invokeMethod<bool>('hello') == true) {
@@ -159,7 +193,7 @@ class TripHost {
     }
   }
 
-  /// The wake-ups were put back after an app update or a reboot (or an hourly check
+  /// The wake-ups were put back after an app update or a reboot (or a periodic check
   /// failed): leave the result in the log, so a report shows whether a trip could
   /// start by itself afterwards (2026-12-06).
   static Future<void> _reportRearm() async {
@@ -188,12 +222,26 @@ class TripHost {
     }
   }
 
+  /// Keeps the engine while [check] runs (a drive check the app starts by itself).
+  static Future<void> holdFor(Future<void> Function() check) async {
+    if (_waking) return check();
+    _waking = true;
+    try {
+      await check();
+    } finally {
+      _waking = false;
+      _idleSince = DateTime.now();
+    }
+  }
+
   /// While a trip is open the service keeps the engine (only the trip's own
   /// tracking notice shows; a paused trip, with the GPS off, keeps the service's
   /// notice so Android does not stop it). With nothing to do it lets go.
   static Future<void> _tick() async {
     final state = TrackingController.currentState;
-    final mode = state == TrackingState.running
+    // Paused because the location went off: the GPS engine and its notice are still on.
+    final mode = state == TrackingState.running ||
+            (state == TrackingState.paused && BackgroundGpsService.isRunning)
         ? 'trip'
         : state == TrackingState.paused
             ? 'paused'

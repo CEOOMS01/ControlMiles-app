@@ -15,6 +15,7 @@ import '../logic/app_state.dart';
 import '../theme/cm_colors.dart';
 import 'brand_loader.dart';
 import 'purpose_prompt.dart';
+import 'toll_sheet.dart';
 import 'trip_card.dart';
 import 'trip_edits.dart';
 import '../views/regular_trips_screen.dart';
@@ -115,6 +116,7 @@ class _BodyState extends State<_Body> {
                         onPurpose: _pick,
                         onMore: _more,
                         onSaveRegular: RegularTripFlow.canSave(trip, s) ? () => RegularTripFlow.openFromTrip(context, trip) : null,
+                        onAddToll: trip.tollSection == null ? null : () => TollSheet.open(context, trip.tollSection!),
                         onEditAddress: () async {
                           if (await TripEdits.editAddresses(context, trip) && mounted) setState(() {});
                         },

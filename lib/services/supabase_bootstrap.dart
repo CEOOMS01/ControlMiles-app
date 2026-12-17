@@ -10,6 +10,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'active_device_service.dart';
 import 'secure_supabase_storage.dart';
 
 class SupabaseBootstrap {
@@ -42,6 +43,8 @@ class SupabaseBootstrap {
     await Supabase.initialize(
       url: url,
       publishableKey: _publishableKey,
+      // Which phone is asking: the server only lets one start trips (active_device_service.dart).
+      headers: {ActiveDeviceService.header: await ActiveDeviceService.deviceId()},
       authOptions: FlutterAuthClientOptions(
         localStorage: SecureSupabaseLocalStorage(persistSessionKey: persistSessionKey),
         pkceAsyncStorage: SecureGotrueAsyncStorage(),
